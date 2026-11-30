@@ -2,17 +2,24 @@ package com.uclone.restore.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
@@ -20,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -251,9 +259,9 @@ internal fun BackupRestoreReview(
         title = { Text("确认覆盖目标数据") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoRow("使用的备份", "${entry.title} · ${entry.typeLabel}")
-                InfoRow("覆盖目标", target)
-                Text("先为目标建立本次专用回滚，再覆盖该侧 App 数据。此操作不是双向同步。")
+                BackupWriteRoute(entry, target)
+                Text("只覆盖该侧的 App 数据，不做双向同步。覆盖前先建立本次专用回滚。")
+                Text("如果写入失败，以历史里的回滚结果为准。")
                 if (entry.hasMainRollbackShortcut) {
                     Text(when (entry.rollback?.stateKind) {
                         PassiveBackupStateKind.MAIN -> "此备份标记为 MAIN。"
@@ -267,6 +275,40 @@ internal fun BackupRestoreReview(
         confirmButton = { DialogActionButton("确认恢复", onClick = onConfirm, primary = true) },
         dismissButton = { DialogActionButton("取消", onClick = onDismiss) },
     )
+}
+
+@Composable
+private fun BackupWriteRoute(entry: BackupBrowserEntry, target: String) {
+    val captured = entry.indexed?.capturedFromUserId?.let { "采集自 user$it" } ?: "采集用户未记录"
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(UCloneRadius.row),
+        color = MaterialTheme.ucloneColors.elevatedSurface,
+    ) {
+        BoxWithConstraints(Modifier.padding(12.dp)) {
+            if (maxWidth < 250.dp || useStackedLayoutForLargeText()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BackupRouteEndpoint("来源备份", entry.title, "${entry.typeLabel} · $captured")
+                    BackupRouteEndpoint("写入目标", target)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BackupRouteEndpoint("来源备份", entry.title, "${entry.typeLabel} · $captured", Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    BackupRouteEndpoint("写入目标", target, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupRouteEndpoint(label: String, value: String, subtitle: String? = null, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(value, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
