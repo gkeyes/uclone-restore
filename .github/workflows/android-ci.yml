@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: ["main", "0.3", "0.4"]
   workflow_dispatch:
+    inputs:
+      capture_preview:
+        description: Capture native UI screenshots from isolated emulator fixtures
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,15 +101,15 @@ jobs:
 
       - name: Run Compose UI contract tests (R8-minified build)
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CAPTURE_UI_PREVIEW: ${{ inputs.capture_preview }}
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: >-
-            bash -c 'gradle --no-daemon :app:connectedMinifiedTestAndroidTest
-            || { test_result=$?; adb logcat -d -b crash -t 250 || true; exit "$test_result"; }'
+          script: bash .github/scripts/run-ui-contracts.sh
 
       - name: Upload R8 UI contract reports
         if: ${{ !cancelled() }}
@@ -116,6 +121,15 @@ jobs:
             app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Upload native UI preview evidence
+        if: ${{ !cancelled() && inputs.capture_preview }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-preview-${{ github.run_attempt }}
+          path: app/build/outputs/ui-parity-preview/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Verify fixed release signatures
         run: |
