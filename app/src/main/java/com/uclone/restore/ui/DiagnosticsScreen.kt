@@ -47,28 +47,26 @@ fun DiagnosticsScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modi
             ),
         verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
     ) {
-        ScreenLargeTitle("诊断", "环境状态、只读检测与分身控制")
+        ScreenLargeTitle("环境诊断", "查看 Root、用户、工作区与分身数据解锁状态。")
         val ready = env?.root?.ok == true &&
             env.user0Present &&
             env.user10Present &&
             env.dataAdbWritable.ok &&
             env.snapshotDirReady.ok
+        val rootOk = env?.root?.ok
+        fun checkLabel(value: Boolean?, yes: String, no: String): String = when (value) {
+            true -> yes
+            false -> no
+            null -> "未检测"
+        }
         DiagnosticSummaryPanel(ready = ready, detected = env != null)
-        SectionCard("Root 与用户") {
-            InfoRow("Root", if (env?.root?.ok == true) "uid=0" else "不可用")
-            InfoRow("当前用户", env?.currentUser ?: "未检测")
-            InfoRow("user${state.settings.mainUserId}", if (env?.user0Present == true) "存在" else "未确认")
-            InfoRow("user${state.settings.cloneUserId}", if (env?.user10Present == true) "存在" else "未确认")
-            InfoRow("user${state.settings.cloneUserId} 状态", env?.user10State ?: "未检测")
-            InfoRow("分身数据解锁", env?.user10CeState?.userFacingLabel ?: "未检测")
-        }
-        SectionCard("目录") {
-            InfoRow("/data/adb/uclone 可写", if (env?.dataAdbWritable?.ok == true) "正常" else "失败")
-            InfoRow("快照目录", if (env?.snapshotDirReady?.ok == true) "已准备" else "未准备")
-            InfoRow("CE 基础目录", env?.user10CeBaseReadable?.detail ?: "未检测")
-            InfoRow("DE 基础目录", env?.user10DeBaseReadable?.detail ?: "未检测")
-        }
-        SectionCard("只读检测") {
+        SectionCard("检查结果") {
+            InfoRow("Root 授权", checkLabel(rootOk, "已授权 · uid=0", "不可用"))
+            InfoRow("工作区", checkLabel(env?.dataAdbWritable?.ok?.takeIf { rootOk == true }, "可写", "未通过"))
+            InfoRow("当前用户", env?.currentUser?.takeIf { it.isNotBlank() } ?: "未检测")
+            InfoRow("主系统 user${state.settings.mainUserId}", checkLabel(env?.user0Present?.takeIf { rootOk == true }, "存在", "未确认"))
+            InfoRow("分身系统 user${state.settings.cloneUserId}", checkLabel(env?.user10Present?.takeIf { rootOk == true }, "存在", "未确认"))
+            InfoRow("分身 CE", env?.user10CeState?.userFacingLabel?.takeIf { rootOk == true } ?: "未检测")
             ToolRow(
                 title = "重新检测环境",
                 description = "重新读取 Root、用户和工作区状态。",
@@ -76,7 +74,17 @@ fun DiagnosticsScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modi
                 icon = Icons.Default.Refresh,
                 primary = true,
                 onClick = viewModel::refreshEnvironment,
+                showDivider = false,
             )
+        }
+        SectionCard("目录与用户详情") {
+            SingleLinePathText(state.settings.rootDir)
+            InfoRow("快照目录", checkLabel(env?.snapshotDirReady?.ok?.takeIf { rootOk == true }, "已准备", "未准备"))
+            InfoRow("分身运行状态", env?.user10State?.takeIf { it.isNotBlank() && rootOk == true } ?: "未检测")
+            InfoRow("CE 基础目录", env?.user10CeBaseReadable?.detail?.takeIf { rootOk == true } ?: "未检测")
+            InfoRow("DE 基础目录", env?.user10DeBaseReadable?.detail?.takeIf { rootOk == true } ?: "未检测")
+        }
+        SectionCard("只读检测") {
             ToolRow(
                 title = "检测分身 CE 状态",
                 description = "确认 user${state.settings.cloneUserId} 私有数据是否可读。",

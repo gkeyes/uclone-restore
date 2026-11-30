@@ -1,9 +1,10 @@
 package com.uclone.restore.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +25,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
@@ -39,8 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.uclone.restore.model.BackupEntry
@@ -53,7 +50,13 @@ import com.uclone.restore.sync.TaskOutcome
 import com.uclone.restore.util.Formatters
 
 @Composable
-fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifier) {
+internal fun AppDetailScreen(
+    state: UiState,
+    viewModel: UCloneViewModel,
+    modifier: Modifier,
+    onOpenSettings: () -> Unit,
+    onOpenBackup: (BackupBrowserEntry) -> Unit,
+) {
     val app = state.selectedApp
     val mainReturnPoint = state.restoreBackups.firstOrNull { backup ->
         backup.packageName == app?.packageName &&
@@ -70,11 +73,11 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
     }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
     var backupDialog by remember { mutableStateOf<BackupDialogKind?>(null) }
-    var restoreDialogBackup by remember { mutableStateOf<BackupEntry?>(null) }
     var showRestorePicker by remember { mutableStateOf(false) }
-    var editBackup by remember { mutableStateOf<BackupEntry?>(null) }
-    var deleteBackup by remember { mutableStateOf<BackupEntry?>(null) }
     var advancedExpanded by remember { mutableStateOf(false) }
+    val appBackups = remember(state.selectedPackage, state.backups, state.apps, state.restoreBackups, state.cloneRollbackBackups) {
+        browseBackups(state).filter { it.packageName == state.selectedPackage }
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -129,9 +132,17 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
                 framed = true,
             )
         }
+        AppDataSourcePanel(
+            settings = state.settings,
+            dataState = state.selectedDataState,
+            hasMainReturnPoint = mainReturnPoint != null,
+            onSwitch = { confirm = ConfirmAction.SWITCH },
+            onRestore = { confirm = ConfirmAction.RESTORE_SWITCH },
+        )
         SectionCard("安装状态") {
             InfoRow("主系统 user${state.settings.mainUserId}", if (app.user0Installed) "已安装 UID ${app.user0Uid}" else "未安装")
             InfoRow("分身 user${state.settings.cloneUserId}", if (app.user10Installed) "已安装 UID ${app.user10Uid}" else "未安装")
+            InfoRow("应用类型", if (app.isSystemApp) "系统 App" else "用户 App")
             RiskChip(app.riskLevel)
         }
         if (installTargetUserId != null && !app.isSystemApp && app.packageName != context.packageName) {
@@ -162,10 +173,6 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
                 )
             }
         }
-        AppDataSourcePanel(
-            mainUserId = state.settings.mainUserId,
-            dataState = state.selectedDataState,
-        )
         SectionCard("备份工具") {
             ToolRow(
                 title = "备份主系统",
@@ -223,25 +230,25 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
                 showDivider = false,
             )
         }
-        SectionCard("当前 App 备份") {
-            if (state.selectedBackups.isEmpty()) {
+        if (appBackups.isEmpty()) {
+            SectionCard("当前应用的备份") {
                 EmptyState(
                     icon = Icons.Default.Storage,
                     title = "暂无备份",
                     message = "先使用上方备份工具生成一份命名备份。",
                 )
-            } else {
-                state.selectedBackups.forEachIndexed { index, backup ->
-                    BackupEntryRow(
-                        backup = backup,
-                        onEdit = { editBackup = backup },
-                        onRestore = { restoreDialogBackup = backup },
-                        onDelete = { deleteBackup = backup },
-                        showDivider = index < state.selectedBackups.lastIndex,
-                    )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs)) {
+                SectionHeaderText("当前应用的备份 · ${appBackups.size}")
+                Column {
+                    appBackups.forEachIndexed { index, entry ->
+                        BackupBrowseRow(entry, app.label, index == 0, index == appBackups.lastIndex) { onOpenBackup(entry) }
+                    }
                 }
             }
         }
+        AppDefaultScope(settings = state.settings, onOpenSettings = onOpenSettings)
         val task = state.currentTask.task
         if (task?.packageName == app.packageName && (state.busy || state.currentTask.steps.isNotEmpty())) {
             SectionCard("任务进度") {
@@ -268,7 +275,7 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
         SectionCard("高级工具") {
             ToolRow(
                 title = if (advancedExpanded) "收起高级工具" else "展开高级工具",
-                description = "保留旧版切换、active 快照、固定 MAIN 返回点、审计和数据范围设置。",
+                description = "旧版 active 快照、固定 MAIN 返回点维护、审计和数据范围开关。",
                 actionLabel = if (advancedExpanded) "收起" else "展开",
                 icon = Icons.Default.Storage,
                 onClick = { advancedExpanded = !advancedExpanded },
@@ -280,34 +287,6 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
                 exit = shrinkVertically(motionSpec(UCloneMotion.spatial())) + fadeOut(motionSpec(UCloneMotion.effects())),
             ) {
                 Column {
-                    ToolRow(
-                        title = when (state.selectedDataState) {
-                            AppDataState.Main -> "切换到分身态"
-                            is AppDataState.Clone -> "还原主系统态"
-                            AppDataState.Unknown, null -> "数据状态待确认"
-                        },
-                        description = when (state.selectedDataState) {
-                            AppDataState.Main -> SwitchPolicyText
-                                .switchToCloneConfirmation(state.settings, mainReturnPoint != null)
-                                .replace('\n', ' ')
-                            is AppDataState.Clone -> SwitchPolicyText.planSummary(state.settings)
-                            AppDataState.Unknown, null -> "先恢复一份已标明 MAIN 或 CLONE 来源的备份。"
-                        },
-                        actionLabel = when (state.selectedDataState) {
-                            AppDataState.Main -> "切换"
-                            is AppDataState.Clone -> "还原"
-                            AppDataState.Unknown, null -> "不可用"
-                        },
-                        icon = Icons.Default.Sync,
-                        onClick = {
-                            confirm = when (state.selectedDataState) {
-                                AppDataState.Main -> ConfirmAction.SWITCH
-                                is AppDataState.Clone -> ConfirmAction.RESTORE_SWITCH
-                                AppDataState.Unknown, null -> null
-                            }
-                        },
-                        enabled = state.selectedDataState != AppDataState.Unknown,
-                    )
                     InfoRow("固定 MAIN 返回点", if (mainReturnPoint == null) "未建立" else "${Formatters.time(mainReturnPoint.createdAt)} · ${Formatters.kilobytes(mainReturnPoint.sizeKb)}")
                     ToolRow(
                         title = "更新固定 MAIN 返回点",
@@ -430,47 +409,28 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
             },
         )
     }
-    VisibleSheetHost(showRestorePicker || restoreDialogBackup != null) {
+    VisibleSheetHost(showRestorePicker) {
         RestorePickerDialog(
             backups = state.selectedBackups,
-            initialBackup = restoreDialogBackup,
             settings = state.settings,
-            onDismiss = {
-                showRestorePicker = false
-                restoreDialogBackup = null
-            },
+            onDismiss = { showRestorePicker = false },
             onConfirm = { backup, targetUserId ->
                 showRestorePicker = false
-                restoreDialogBackup = null
                 viewModel.restoreSelectedBackup(backup.packageName, backup.ref.kind, backup.ref.id, targetUserId)
-            },
-        )
-    }
-    SheetHost(editBackup) { backup ->
-        EditBackupDialog(
-            backup = backup,
-            settings = state.settings,
-            onDismiss = { editBackup = null },
-            onConfirm = { name, sourceUserId ->
-                editBackup = null
-                viewModel.updateBackupMetadata(backup, name, sourceUserId)
-            },
-        )
-    }
-    SheetHost(deleteBackup) { backup ->
-        DeleteBackupDialog(
-            backup = backup,
-            onDismiss = { deleteBackup = null },
-            onConfirm = {
-                deleteBackup = null
-                viewModel.deleteBackup(backup)
             },
         )
     }
 }
 
 @Composable
-private fun AppDataSourcePanel(mainUserId: Int, dataState: AppDataState?) {
+private fun AppDataSourcePanel(
+    settings: UCloneSettings,
+    dataState: AppDataState?,
+    hasMainReturnPoint: Boolean,
+    onSwitch: () -> Unit,
+    onRestore: () -> Unit,
+) {
+    val mainUserId = settings.mainUserId
     val accent = when (dataState) {
         AppDataState.Main -> MaterialTheme.ucloneColors.success
         is AppDataState.Clone -> MaterialTheme.colorScheme.primary
@@ -486,49 +446,56 @@ private fun AppDataSourcePanel(mainUserId: Int, dataState: AppDataState?) {
         is AppDataState.Clone -> "user$mainUserId 当前使用从分身系统切换来的数据。"
         AppDataState.Unknown, null -> "切换记录不足，恢复已标识来源的备份后才能继续安全切换。"
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.ucloneColors.groupedSurface,
-        border = BorderStroke(0.5.dp, accent.copy(alpha = 0.22f)),
-    ) {
-        Row(
-            Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            Surface(
-                modifier = Modifier.heightIn(min = 44.dp),
-                shape = CircleShape,
-                color = accent.copy(alpha = 0.12f),
-                contentColor = accent,
-            ) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.padding(horizontal = 12.dp),
-                    contentAlignment = androidx.compose.ui.Alignment.Center,
-                ) {
-                    Icon(Icons.Default.Storage, contentDescription = null)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    "user$mainUserId 当前数据来源",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent,
-                )
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    SectionCard("主系统的数据来源") {
+        StatusBadge(title, accent)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        when (dataState) {
+            AppDataState.Main -> ToolRow(
+                title = "切换到分身态",
+                description = SwitchPolicyText.switchToCloneConfirmation(settings, hasMainReturnPoint).replace('\n', ' '),
+                actionLabel = "切换",
+                icon = Icons.Default.Sync,
+                onClick = onSwitch,
+                primary = true,
+                showDivider = false,
+            )
+            is AppDataState.Clone -> ToolRow(
+                title = "还原主系统态",
+                description = SwitchPolicyText.planSummary(settings),
+                actionLabel = "还原",
+                icon = Icons.Default.RestartAlt,
+                onClick = onRestore,
+                primary = true,
+                showDivider = false,
+            )
+            AppDataState.Unknown, null -> Unit
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppDefaultScope(settings: UCloneSettings, onOpenSettings: () -> Unit) {
+    val labels = listOfNotNull(
+        "CE 数据".takeIf { settings.includeCe },
+        "DE 数据".takeIf { settings.includeDe },
+        "Android/data".takeIf { settings.includeExternal },
+        "Android/media".takeIf { settings.includeMedia },
+        "OBB".takeIf { settings.includeObb },
+        "权限 / AppOps".takeIf { settings.includePermissions },
+    )
+    SectionCard("默认数据范围") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs),
+        ) {
+            if (labels.isEmpty()) StatusBadge("未选择数据范围", MaterialTheme.ucloneColors.warning)
+            labels.forEach { StatusBadge(it) }
+        }
+        if (settings.excludeCache) {
+            Text("排除 cache / code_cache", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        InlineActionButton("调整范围", onClick = onOpenSettings)
     }
 }
 
@@ -538,23 +505,6 @@ private fun SettingCheck(label: String, checked: Boolean, onChange: (Boolean) ->
         label = label,
         checked = checked,
         onCheckedChange = onChange,
-    )
-}
-
-@Composable
-private fun BackupEntryRow(
-    backup: BackupEntry,
-    onEdit: () -> Unit,
-    onRestore: () -> Unit,
-    onDelete: () -> Unit,
-    showDivider: Boolean,
-) {
-    BackupEntryActionRow(
-        backup = backup,
-        onEdit = onEdit,
-        onRestore = onRestore,
-        onDelete = onDelete,
-        showDivider = showDivider,
     )
 }
 
@@ -619,13 +569,25 @@ private fun BackupNameDialog(
 @Composable
 private fun RestorePickerDialog(
     backups: List<BackupEntry>,
-    initialBackup: BackupEntry?,
     settings: UCloneSettings,
     onDismiss: () -> Unit,
     onConfirm: (BackupEntry, Int) -> Unit,
 ) {
-    var selectedBackup by remember(initialBackup?.ref?.stableKey, backups) { mutableStateOf(initialBackup) }
-    var targetUserId by remember(initialBackup?.ref?.stableKey) { mutableStateOf<Int?>(null) }
+    var selectedBackup by remember(backups) { mutableStateOf<BackupEntry?>(null) }
+    var targetUserId by remember { mutableStateOf<Int?>(null) }
+    var reviewing by remember(backups) { mutableStateOf(false) }
+    val selection = selectedBackup
+    val target = targetUserId
+    if (reviewing && selection != null && target != null) {
+        BackupRestoreReview(
+            entry = BackupBrowserEntry(selection.packageName, selection.ref, indexed = selection),
+            target = settings.userName(target),
+            path = selection.path,
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(selection, target) },
+        )
+        return
+    }
     UCloneAlertSheet(
         onDismissRequest = onDismiss,
         title = { Text(if (selectedBackup == null) "选择恢复" else "选择恢复目标") },
@@ -663,20 +625,17 @@ private fun RestorePickerDialog(
         confirmButton = {
             val current = selectedBackup
             DialogActionButton(
-                text = "恢复",
-                onClick = {
-                    val target = targetUserId
-                    if (current != null && target != null) onConfirm(current, target)
-                },
+                text = "下一步",
+                onClick = { if (current != null && targetUserId != null) reviewing = true },
                 primary = true,
                 enabled = current != null && targetUserId != null,
             )
         },
         dismissButton = {
             DialogActionButton(
-                if (selectedBackup == null || initialBackup != null) "取消" else "返回",
+                if (selectedBackup == null) "取消" else "返回",
                 onClick = {
-                    if (selectedBackup != null && initialBackup == null) {
+                    if (selectedBackup != null) {
                         selectedBackup = null
                         targetUserId = null
                     } else {
@@ -705,78 +664,6 @@ private fun BackupChoiceRow(backup: BackupEntry, onSelect: () -> Unit) {
         }
         InlineActionButton("选择", onSelect)
     }
-}
-
-@Composable
-private fun EditBackupDialog(
-    backup: BackupEntry,
-    settings: UCloneSettings,
-    onDismiss: () -> Unit,
-    onConfirm: (String, Int) -> Unit,
-) {
-    var name by remember(backup.ref.stableKey) { mutableStateOf(backup.name) }
-    var sourceUserId by remember(backup.ref.stableKey) {
-        mutableStateOf(backup.sourceUserId ?: settings.mainUserId)
-    }
-    UCloneAlertSheet(
-        onDismissRequest = onDismiss,
-        title = { Text("编辑备份") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("只更新备注和来源 user，不移动、不复制备份内容。")
-                InfoRow("实际采集 user", backup.capturedUserLabel())
-                TextField(
-                    value = name,
-                    onValueChange = { name = it.safeBackupNameInput() },
-                    label = { Text("备注名称") },
-                    singleLine = true,
-                )
-                SourceUserSelector(
-                    selected = sourceUserId,
-                    settings = settings,
-                    onSelect = { sourceUserId = it },
-                )
-            }
-        },
-        confirmButton = {
-            DialogActionButton(
-                text = "保存",
-                onClick = { onConfirm(name.trim().ifBlank { backup.name }, sourceUserId) },
-                primary = true,
-            )
-        },
-        dismissButton = { DialogActionButton("取消", onDismiss) },
-    )
-}
-
-@Composable
-private fun DeleteBackupDialog(
-    backup: BackupEntry,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    UCloneAlertSheet(
-        onDismissRequest = onDismiss,
-        title = { Text("删除备份") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(backup.name, fontWeight = FontWeight.SemiBold)
-                Text("${backup.typeLabel} · 来源 ${backup.sourceUserLabel()} · ${Formatters.time(backup.createdAt)}")
-                SingleLinePathText(backup.path)
-                Text(backup.deleteBlockedReason ?: "删除后不能从这份备份恢复，其他备份不受影响。")
-            }
-        },
-        confirmButton = {
-            DialogActionButton(
-                text = if (backup.canDelete) "删除" else "知道了",
-                onClick = { if (backup.canDelete) onConfirm() else onDismiss() },
-                danger = backup.canDelete,
-            )
-        },
-        dismissButton = {
-            if (backup.canDelete) DialogActionButton("取消", onDismiss)
-        },
-    )
 }
 
 @Composable

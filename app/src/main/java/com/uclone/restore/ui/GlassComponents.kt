@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -130,6 +131,7 @@ internal fun LiquidGlassSurface(
 ) {
     val backdrop = LocalGlassBackdrop.current
     val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     val reduceMotion = rememberReduceMotionEnabled()
     val scale by animateFloatAsState(
@@ -149,8 +151,9 @@ internal fun LiquidGlassSurface(
     val shape = role.shape()
     val spec = role.spec()
     val navigationSurface = MaterialTheme.ucloneColors.navigationSurface.copy(alpha = 1f)
-    val surfaceAlpha = if (role == GlassRole.BottomNavigation && navigationSurface.luminance() > 0.5f) {
-        0.24f // Toolbox uses a lighter floating tint in light mode.
+    val isLightSurface = navigationSurface.luminance() > 0.5f
+    val surfaceAlpha = if (role == GlassRole.BottomNavigation && isLightSurface) {
+        0.27f
     } else {
         spec.surfaceAlpha
     }
@@ -174,7 +177,14 @@ internal fun LiquidGlassSurface(
                     )
                 }
             },
-            highlight = { Highlight.Default },
+            highlight = {
+                if (role == GlassRole.BottomNavigation) {
+                    Highlight.Default.copy(alpha = if (isLightSurface) 0.48f else 0.32f)
+                } else {
+                    Highlight.Default
+                }
+            },
+            shadow = { if (role == GlassRole.ToolbarControl) Shadow(radius = 14.dp) else Shadow.Default },
             layerBlock = if (onClick != null) ({
                 scaleX = scale
                 scaleY = scale
@@ -197,9 +207,15 @@ internal fun LiquidGlassSurface(
     } else {
         Modifier
     }
+    val focusRing = if (focused && enabled && onClick != null) {
+        Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .then(opticalModifier)
+            .then(focusRing)
             .then(clickableModifier)
             .alpha((if (enabled) 1f else 0.45f) * pressAlpha),
         contentAlignment = Alignment.Center,
@@ -211,8 +227,7 @@ internal fun LiquidGlassSurface(
 }
 
 private const val TabReadingAlpha = 0.96f
-private const val TabSelectionAlpha = 0.10f
-private const val LiftedBackdropAlpha = 0.14f
+private const val LiftedBackdropAlpha = 0.12f
 private const val TabLabelMinimumContrast = 4.5f
 
 @Immutable
@@ -231,7 +246,8 @@ internal fun glassTabPalette(): GlassTabPalette {
         val isLight = surface.luminance() > 0.5f
         val extreme = if (isLight) Color.Black else Color.White
         val readingSurface = surface.copy(alpha = TabReadingAlpha)
-        val selectionInk = extreme.copy(alpha = TabSelectionAlpha)
+        val selectionInk = if (isLight) Color(0xFF1F2D42).copy(alpha = 0.065f)
+        else Color(0xFFDEE7FC).copy(alpha = 0.075f)
         // Bound the reading area against black/white scenery even while the lifted lens passes
         // over it. Keep the accent where readable; otherwise darken/lighten it toward neutral.
         val worstBacking = selectionInk.compositeOver(
@@ -241,7 +257,7 @@ internal fun glassTabPalette(): GlassTabPalette {
             readingSurface = readingSurface,
             selectionInk = selectionInk,
             selectedForeground = readableTabColor(colors.primary, colors.onSurface, worstBacking),
-            unselectedForeground = readableTabColor(colors.onSurfaceVariant, colors.onSurface, worstBacking),
+            unselectedForeground = readableTabColor(colors.onSurface, colors.onSurface, worstBacking),
         )
     }
 }
@@ -362,18 +378,19 @@ private fun GlassRole.spec(): GlassSpec = when (this) {
     )
 
     GlassRole.BottomNavigation -> GlassSpec(
-        blurDp = 2f,
-        refractionHeightDp = 24f,
-        refractionAmountDp = 24f,
-        surfaceAlpha = 0.30f,
+        // Keep live optics, but keep scrolling glyphs from stretching into the bottom rim.
+        blurDp = 3f,
+        refractionHeightDp = 16f,
+        refractionAmountDp = 14f,
+        surfaceAlpha = 0.38f,
         useVibrancy = true,
     )
 
     GlassRole.ToolbarControl -> GlassSpec(
-        blurDp = 12f,
+        blurDp = 9f,
         refractionHeightDp = 12f,
         refractionAmountDp = 16f,
-        surfaceAlpha = 0.16f,
+        surfaceAlpha = 0.72f,
         useVibrancy = true,
     )
 

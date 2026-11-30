@@ -59,7 +59,6 @@ fun SettingsScreen(
     viewModel: UCloneViewModel,
     modifier: Modifier,
     openDiagnostics: () -> Unit,
-    onOpenHistory: () -> Unit,
     appearance: UCloneAppearance = UCloneAppearance(),
     onAppearanceChange: (UCloneAppearance) -> Unit = {},
 ) {
@@ -85,12 +84,7 @@ fun SettingsScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
     ) {
-        TopLevelHeader(
-            title = "设置",
-            description = "外观、切换策略与设备设置",
-            taskActive = state.currentTask.task != null,
-            onOpenHistory = onOpenHistory,
-        )
+        ScreenLargeTitle("设置", "外观、切换策略与默认数据范围。")
         if (hasUnsavedChanges) {
             SettingsSaveBanner(
                 onSave = {
@@ -114,6 +108,15 @@ fun SettingsScreen(
             ) { onAppearanceChange(appearance.copy(reduceTransparency = it)) }
         }
         SwitchStrategySection(draft) { switchPolicyDialog = it }
+        SectionCard("默认数据范围") {
+            ToggleRow("CE 数据", draft.includeCe) { draft = draft.copy(includeCe = it) }
+            ToggleRow("DE 数据", draft.includeDe) { draft = draft.copy(includeDe = it) }
+            ToggleRow("Android/data", draft.includeExternal) { draft = draft.copy(includeExternal = it) }
+            ToggleRow("Android/media", draft.includeMedia) { draft = draft.copy(includeMedia = it) }
+            ToggleRow("OBB", draft.includeObb) { draft = draft.copy(includeObb = it) }
+            ToggleRow("权限 / AppOps", draft.includePermissions) { draft = draft.copy(includePermissions = it) }
+            ToggleRow("排除 cache/code_cache", draft.excludeCache) { draft = draft.copy(excludeCache = it) }
+        }
         SectionCard("诊断与维护") {
             ToolRow(
                 title = "诊断与维护",
@@ -198,15 +201,6 @@ fun SettingsScreen(
                 },
                 showDivider = false,
             )
-        }
-        SectionCard("默认数据范围") {
-            ToggleRow("CE 数据", draft.includeCe) { draft = draft.copy(includeCe = it) }
-            ToggleRow("DE 数据", draft.includeDe) { draft = draft.copy(includeDe = it) }
-            ToggleRow("external", draft.includeExternal) { draft = draft.copy(includeExternal = it) }
-            ToggleRow("media", draft.includeMedia) { draft = draft.copy(includeMedia = it) }
-            ToggleRow("obb", draft.includeObb) { draft = draft.copy(includeObb = it) }
-            ToggleRow("权限/AppOps", draft.includePermissions) { draft = draft.copy(includePermissions = it) }
-            ToggleRow("排除 cache/code_cache", draft.excludeCache) { draft = draft.copy(excludeCache = it) }
         }
         val ownership = state.workspaceOwnership
         SectionCard("备份容量归属") {

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -21,20 +22,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -72,16 +79,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -91,15 +106,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uclone.restore.launcher.LauncherShortcutRequest
+import com.uclone.restore.model.BackupKind
+import com.uclone.restore.model.BackupRef
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal enum class Destination(val label: String, val icon: ImageVector?) {
-    HOME("首页", Icons.Default.Home),
-    APPS("App", Icons.Default.Apps),
-    DATA("数据", Icons.Default.Assessment),
-    HISTORY("历史", Icons.Default.History),
-    SETTINGS("设置", Icons.Default.Settings),
+internal enum class Destination(val label: String, val icon: ImageVector?, val dockIcon: ImageVector? = icon) {
+    HOME("首页", Icons.Default.Home, UCloneNavIcons.Home),
+    APPS("应用", Icons.Default.Apps, UCloneNavIcons.Apps),
+    DATA("数据", Icons.Default.Assessment, UCloneNavIcons.Archive),
+    HISTORY("历史", Icons.Default.History, UCloneNavIcons.History),
+    SETTINGS("设置", Icons.Default.Settings, UCloneNavIcons.Settings),
     DIAGNOSTICS("诊断", Icons.Default.Terminal),
     DETAIL("App 详情", null),
     DATA_DETAIL("备份详情", null),
@@ -129,26 +146,45 @@ fun UCloneApp(
     onLauncherShortcutHandled: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshTaskHistory()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    UCloneAppContent(state, viewModel, rememberUCloneAppearance(), launcherShortcutRequest, onLauncherShortcutHandled)
+}
+
+/** Renders the supplied snapshot without fetching device state on resume. */
+@Composable
+internal fun UCloneAppContent(
+    state: UiState,
+    viewModel: UCloneViewModel,
+    appearance: MutableState<UCloneAppearance>,
+    launcherShortcutRequest: LauncherShortcutRequest? = null,
+    onLauncherShortcutHandled: () -> Unit = {},
+) {
     var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var previousTopLevelDestination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var dataDetailPackage by rememberSaveable { mutableStateOf<String?>(null) }
-    var dataDetailRollbackId by rememberSaveable { mutableStateOf<String?>(null) }
-    val lifecycleOwner = LocalLifecycleOwner.current
+    var dataDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dataDetailKind by rememberSaveable { mutableStateOf<BackupKind?>(null) }
+    var dataCategory by rememberSaveable { mutableStateOf(BackupBrowseCategory.ALL) }
+    var dataDetailOrigin by rememberSaveable { mutableStateOf(Destination.DATA) }
+    var diagnosticsOrigin by rememberSaveable { mutableStateOf(Destination.SETTINGS) }
+    var historyEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val detailRef = dataDetailKind?.let { kind -> dataDetailId?.let { BackupRef(kind, it) } }
+    val taskActive = state.currentTask.task?.status?.isTerminal == false
     val titleCollapseStates = remember { TitleCollapseStates() }
     val titleCollapsed = titleCollapseStates[destination]
-    val appearance = rememberUCloneAppearance()
 
     UCloneTheme(appearance = appearance.value) {
-        DisposableEffect(lifecycleOwner, viewModel) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshTaskHistory()
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        }
         LaunchedEffect(launcherShortcutRequest) {
             launcherShortcutRequest?.let { request ->
                 previousTopLevelDestination = Destination.HOME
+                historyEntryId = null
                 destination = Destination.HOME
                 viewModel.handleLauncherFavoriteShortcut(request.packageName)
                 onLauncherShortcutHandled()
@@ -156,7 +192,7 @@ fun UCloneApp(
         }
 
         val navigateBack = {
-            destination = navigationBackTarget(destination, previousTopLevelDestination)
+            destination = navigationBackTarget(destination, previousTopLevelDestination, dataDetailOrigin, diagnosticsOrigin)
         }
         BackHandler(enabled = destination !in topLevelDestinations) {
             navigateBack()
@@ -169,6 +205,7 @@ fun UCloneApp(
                 else -> NavigationLayout.EXPANDED
             }
             val selectDestination: (Destination) -> Unit = { item ->
+                historyEntryId = null
                 previousTopLevelDestination = item
                 destination = item
             }
@@ -186,40 +223,66 @@ fun UCloneApp(
                             ?: previousTopLevelDestination
                         destination = Destination.DETAIL
                     },
-                    openActiveBackup = {
-                        dataDetailPackage = it
-                        dataDetailRollbackId = null
-                        destination = Destination.DATA_DETAIL
-                    },
-                    openPassiveBackup = {
-                        dataDetailPackage = it.packageName
-                        dataDetailRollbackId = it.rollbackId
+                    openBackupDetail = { entry, origin ->
+                        dataDetailPackage = entry.packageName
+                        dataDetailId = entry.ref.id
+                        dataDetailKind = entry.ref.kind
+                        dataDetailOrigin = origin
                         destination = Destination.DATA_DETAIL
                     },
                     openDiagnostics = {
-                        previousTopLevelDestination = Destination.SETTINGS
+                        diagnosticsOrigin = if (destination == Destination.HOME) Destination.HOME else Destination.SETTINGS
                         destination = Destination.DIAGNOSTICS
                     },
+                    openApps = { selectDestination(Destination.APPS) },
+                    openSettings = { selectDestination(Destination.SETTINGS) },
+                    openDataCategory = { category ->
+                        dataCategory = category
+                        selectDestination(Destination.DATA)
+                    },
                     onOpenHistory = openHistory,
+                    openRecentTask = { id ->
+                        selectDestination(Destination.HISTORY)
+                        historyEntryId = id
+                    },
+                    onBackToBackups = navigateBack,
+                    dataCategory = dataCategory,
+                    onDataCategoryChange = { dataCategory = it },
                     dataDetailPackage = dataDetailPackage,
-                    dataDetailRollbackId = dataDetailRollbackId,
+                    dataDetailRef = detailRef,
+                    historyEntryId = historyEntryId,
+                    showInlineTaskShortcut = layout != NavigationLayout.COMPACT,
                     titleCollapseState = { target -> titleCollapseStates[target] },
                 )
             }
 
+            val sideSelection = when (destination) {
+                Destination.DATA_DETAIL -> dataDetailOrigin
+                Destination.DIAGNOSTICS -> diagnosticsOrigin
+                else -> destination
+            }
+            // The shortcut chooses the opposite of the rendered palette, including SYSTEM mode.
+            val quickThemeTarget = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                UCloneThemeMode.LIGHT
+            } else {
+                UCloneThemeMode.DARK
+            }
             when (layout) {
                 NavigationLayout.COMPACT -> CompactShell(
                     destination = destination,
                     title = when (destination) {
-                        Destination.HOME -> "UClone"
+                        Destination.HOME -> "工作台"
+                        Destination.DIAGNOSTICS -> "环境诊断"
                         Destination.DETAIL -> state.selectedApp?.label ?: destination.label
                         Destination.DATA_DETAIL -> dataDetailPackage
                             ?.let { packageName -> state.apps.firstOrNull { it.packageName == packageName }?.label }
                             ?: destination.label
                         else -> destination.label
                     },
-                    taskActive = state.currentTask.task != null,
+                    taskActive = taskActive,
                     titleCollapsed = titleCollapsed.value,
+                    quickThemeTarget = quickThemeTarget,
+                    onToggleTheme = { appearance.value = appearance.value.copy(mode = quickThemeTarget) },
                     onSelect = selectDestination,
                     onBack = navigateBack,
                     onOpenHistory = openHistory,
@@ -227,7 +290,8 @@ fun UCloneApp(
                 )
                 NavigationLayout.MEDIUM -> SideShell(
                     destination = destination,
-                    taskActive = state.currentTask.task != null,
+                    selectedSection = sideSelection,
+                    taskActive = taskActive,
                     expanded = false,
                     onSelect = selectDestination,
                     onBack = navigateBack,
@@ -236,7 +300,8 @@ fun UCloneApp(
                 )
                 NavigationLayout.EXPANDED -> SideShell(
                     destination = destination,
-                    taskActive = state.currentTask.task != null,
+                    selectedSection = sideSelection,
+                    taskActive = taskActive,
                     expanded = true,
                     onSelect = selectDestination,
                     onBack = navigateBack,
@@ -254,22 +319,32 @@ private fun CompactShell(
     title: String,
     taskActive: Boolean,
     titleCollapsed: Boolean,
+    quickThemeTarget: UCloneThemeMode,
+    onToggleTheme: () -> Unit,
     onSelect: (Destination) -> Unit,
     onBack: () -> Unit,
     onOpenHistory: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val topContentPadding = WindowInsets.statusBars
-        .asPaddingValues()
-        .calculateTopPadding() + if (destination in topLevelDestinations) 12.dp else 68.dp
-    val bottomContentPadding = if (destination in topLevelDestinations) {
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-            FloatingTabBarHeight + UCloneSpacing.xs + UCloneSpacing.sm
+    val isTopLevel = destination in topLevelDestinations
+    // Compact chrome and its scroll viewport share these insets. The compact Scaffold must
+    // not reapply status/navigation padding, and the page must still draw behind the glass.
+    val chromeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val safePadding = chromeInsets.asPaddingValues()
+    val safeTop = safePadding.calculateTopPadding()
+    val topContentPadding = safeTop + CompactChromeHeight + UCloneSpacing.sm
+    val restingBottomPadding = safePadding.calculateBottomPadding() + if (isTopLevel) {
+        FloatingTabBarHeight + FloatingTabBarBottomGap + UCloneSpacing.sm
     } else {
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+        UCloneSpacing.md
     }
+    // Do not lift the dock over a keyboard or add the navigation inset to the keyboard twice.
+    val keyboardBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = if (keyboardBottom > 0.dp) maxOf(restingBottomPadding, keyboardBottom + UCloneSpacing.sm) else restingBottomPadding
     GlassBackdropHost(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(chromeInsets.only(WindowInsetsSides.Horizontal)),
         background = {
             CompositionLocalProvider(
                 LocalTopBarContentPadding provides topContentPadding,
@@ -281,33 +356,31 @@ private fun CompactShell(
                     navigationIcon = null,
                     onOpenHistory = onOpenHistory,
                     showTopBar = false,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     content = content,
                 )
             }
         },
         overlay = {
-            if (destination in topLevelDestinations) {
-                CompactTitleBar(
-                    title = title,
-                    collapsed = titleCollapsed,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
-            if (destination !in topLevelDestinations) {
-                FloatingTopBar(
-                    title = title,
-                    titleVisible = titleCollapsed,
-                    taskActive = taskActive,
-                    onBack = onBack,
-                    onOpenHistory = onOpenHistory,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
-            if (destination in topLevelDestinations) {
+            CompactChromeBar(
+                title = title,
+                titleCollapsed = titleCollapsed,
+                safeTop = safeTop,
+                isTopLevel = isTopLevel,
+                taskActive = taskActive,
+                quickThemeTarget = quickThemeTarget,
+                onToggleTheme = onToggleTheme,
+                onOpenHome = { onSelect(Destination.HOME) },
+                onBack = onBack,
+                onOpenHistory = onOpenHistory,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+            if (isTopLevel) {
                 FloatingTabBar(
                     destination = destination,
                     onSelect = onSelect,
                     modifier = Modifier.align(Alignment.BottomCenter),
+                    windowInsets = chromeInsets.only(WindowInsetsSides.Bottom),
                 )
             }
         },
@@ -315,74 +388,155 @@ private fun CompactShell(
 }
 
 @Composable
-private fun FloatingTopBar(
+private fun CompactChromeBar(
     title: String,
-    titleVisible: Boolean,
+    titleCollapsed: Boolean,
+    safeTop: Dp,
+    isTopLevel: Boolean,
     taskActive: Boolean,
-    onBack: (() -> Unit)?,
+    quickThemeTarget: UCloneThemeMode,
+    onToggleTheme: () -> Unit,
+    onOpenHome: () -> Unit,
+    onBack: () -> Unit,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 12.dp, top = 8.dp, end = 12.dp),
+    val page = MaterialTheme.colorScheme.background
+    val foreground = MaterialTheme.colorScheme.onSurface
+    val primary = MaterialTheme.colorScheme.primary
+    val solid = rememberReduceTransparencyEnabled()
+    val scrimAlpha = animateFloatAsState(
+        targetValue = if (titleCollapsed) 1f else 0f,
+        animationSpec = motionSpec(UCloneMotion.effects()),
+        label = "compactChromeScrim",
+    )
+    BoxWithConstraints(
+        modifier.fillMaxWidth().height(CompactChromeHeight + safeTop),
     ) {
-        LiquidGlassSurface(
-            role = GlassRole.Navigation,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
+        val narrow = maxWidth <= 335.dp
+        val gutter = if (narrow) UCloneSpacing.sm else UCloneSpacing.md
+        val gap = if (narrow) UCloneSpacing.xxs else UCloneSpacing.xs
+        val topFade = if (solid) Modifier.background(page) else Modifier.background(
+            Brush.verticalGradient(0f to page, 0.80f to page.copy(alpha = 0.94f), 1f to page.copy(alpha = 0f)),
+        )
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = scrimAlpha.value }.then(topFade))
+
+        Row(
+            modifier = Modifier.fillMaxSize().padding(top = safeTop).padding(horizontal = gutter)
                 .testTag("uclone_top_navigation"),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                            modifier = Modifier.size(21.dp),
-                        )
-                    }
-                } else {
-                    UCloneBrandIcon(size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
+            if (isTopLevel) {
+                Box(Modifier.weight(1f)) {
+                    CompactBrandButton(
+                        label = if (titleCollapsed) title else "UClone Restore",
+                        narrow = narrow,
+                        onClick = onOpenHome,
+                    )
                 }
-                // The large title lives in the content; this 17sp title fades in once it scrolls away.
-                val titleAlpha by animateFloatAsState(
-                    targetValue = if (titleVisible) 1f else 0f,
-                    animationSpec = motionSpec(UCloneMotion.effects()),
-                    label = "floatingTitle",
-                )
-                Text(
-                    text = title,
-                    modifier = Modifier
-                        .weight(1f)
-                        .graphicsLayer { alpha = titleAlpha },
-                    style = CollapsedTitleStyle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (taskActive) {
-                    IconButton(
-                        onClick = onOpenHistory,
-                        modifier = Modifier.size(48.dp),
+            } else {
+                LiquidGlassSurface(
+                    role = GlassRole.ToolbarControl,
+                    modifier = Modifier.height(UCloneSpacing.touchTarget).testTag("uclone_back"),
+                    onClick = onBack,
+                    contentColor = primary,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (narrow) 9.dp else UCloneSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Default.PendingActions,
-                            contentDescription = "查看当前任务",
-                            modifier = Modifier.size(21.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                        Icon(UCloneNavIcons.Back, contentDescription = null, modifier = Modifier.size(17.dp), tint = primary)
+                        Text("返回", color = primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    // The separate large title owns the heading until the content scrolls.
+                    if (titleCollapsed) {
+                        Text(
+                            text = title,
+                            modifier = Modifier.semantics { heading() },
+                            style = CollapsedTitleStyle,
+                            color = foreground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
+            if (taskActive) {
+                CompactChromeAction(
+                    icon = UCloneNavIcons.Tasks,
+                    description = "查看当前任务",
+                    tint = primary,
+                    onClick = onOpenHistory,
+                    indicator = true,
+                )
+            }
+            CompactChromeAction(
+                icon = if (quickThemeTarget == UCloneThemeMode.LIGHT) UCloneNavIcons.Sun else UCloneNavIcons.Moon,
+                description = "切换为${quickThemeTarget.label}",
+                tint = foreground,
+                onClick = onToggleTheme,
+                modifier = Modifier.testTag("uclone_theme_quick"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactBrandButton(label: String, narrow: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.heightIn(min = UCloneSpacing.touchTarget)
+            .clip(RoundedCornerShape(UCloneRadius.small))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "UClone Restore 首页" },
+        horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(if (narrow) 29.dp else 33.dp).background(
+                Brush.linearGradient(listOf(Color(0xFF4F9FFB), Color(0xFF0759C8))),
+                RoundedCornerShape(10.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(UCloneNavIcons.Brand, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+        }
+        Text(
+            text = label,
+            modifier = Modifier.clearAndSetSemantics {},
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = if (narrow) 14.sp else 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CompactChromeAction(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    indicator: Boolean = false,
+) {
+    LiquidGlassSurface(
+        role = GlassRole.ToolbarControl,
+        modifier = modifier.size(UCloneSpacing.touchTarget).semantics { contentDescription = description },
+        onClick = onClick,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
+        if (indicator) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(UCloneSpacing.xs).size(7.dp)
+                    .background(tint, CircleShape)
+                    .border(1.dp, MaterialTheme.ucloneColors.navigationSurface, CircleShape),
+            )
         }
     }
 }
@@ -390,6 +544,7 @@ private fun FloatingTopBar(
 @Composable
 private fun SideShell(
     destination: Destination,
+    selectedSection: Destination,
     taskActive: Boolean,
     expanded: Boolean,
     onSelect: (Destination) -> Unit,
@@ -399,7 +554,7 @@ private fun SideShell(
 ) {
     Row(Modifier.fillMaxSize()) {
         SideNavigation(
-            destination = destination,
+            destination = selectedSection,
             expanded = expanded,
             onSelect = onSelect,
         )
@@ -430,11 +585,13 @@ private fun AppScaffold(
     navigationIcon: (@Composable () -> Unit)?,
     onOpenHistory: () -> Unit,
     showTopBar: Boolean = true,
+    contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
     content: @Composable (Modifier) -> Unit,
 ) {
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = contentWindowInsets,
         topBar = {
             if (showTopBar) {
                 TopAppBar(
@@ -477,7 +634,10 @@ private fun AppScaffold(
 }
 
 // Fixed chrome geometry; the selection only stretches while a finger is dragging it.
+private val CompactChromeHeight = 64.dp
 private val FloatingTabBarHeight = 64.dp
+private val FloatingTabBarMaxWidth = 430.dp
+private val FloatingTabBarBottomGap = UCloneSpacing.sm
 private val FloatingTabLensHeight = 56.dp
 private val FloatingTabInset = UCloneSpacing.xxs
 private val FloatingTabLensGap = 2.dp
@@ -487,6 +647,7 @@ internal fun FloatingTabBar(
     destination: Destination,
     onSelect: (Destination) -> Unit,
     modifier: Modifier = Modifier,
+    windowInsets: WindowInsets = WindowInsets.navigationBars,
 ) {
     val lastIndex = topLevelDestinations.lastIndex
     val selectedIndex = topLevelDestinations.indexOfFirst(destination::belongsTo).coerceAtLeast(0)
@@ -516,7 +677,9 @@ internal fun FloatingTabBar(
         animationSpec = if (isDragging) UCloneMotion.pressIn() else UCloneMotion.effects(),
         label = "bottomNavigationLensLift",
     )
-    val readingInset = if (useStackedLayoutForLargeText()) UCloneSpacing.xxs else UCloneSpacing.xs
+    val largeText = useStackedLayoutForLargeText()
+    val readingInset = if (largeText) UCloneSpacing.xxs else 6.dp
+    val readingSideInset = if (largeText) UCloneSpacing.xxs else 7.dp
     LaunchedEffect(selectedIndex, isDragging, settleRevision, reduceMotion) {
         if (isDragging) return@LaunchedEffect
         // Hand the finger's last position to the spring before returning to the selected slot.
@@ -530,9 +693,10 @@ internal fun FloatingTabBar(
 
     BoxWithConstraints(
         modifier = modifier
+            .widthIn(max = FloatingTabBarMaxWidth + UCloneSpacing.sm * 2)
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = UCloneSpacing.sm, end = UCloneSpacing.sm, bottom = UCloneSpacing.xs),
+            .windowInsetsPadding(windowInsets)
+            .padding(start = UCloneSpacing.sm, end = UCloneSpacing.sm, bottom = FloatingTabBarBottomGap),
     ) {
         val itemWidth = (maxWidth - FloatingTabInset * 2).coerceAtLeast(0.dp) / topLevelDestinations.size
         val (itemWidthPx, insetPx) = with(LocalDensity.current) {
@@ -576,7 +740,7 @@ internal fun FloatingTabBar(
             Box(
                 Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = readingInset)
+                    .padding(horizontal = readingSideInset)
                     .fillMaxWidth()
                     .height(FloatingTabBarHeight - readingInset * 2)
                     .background(palette.readingSurface, GlassCapsuleShape),
@@ -679,9 +843,9 @@ private fun RowScope.FloatingTabItem(
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(
-                item.icon!!,
+                item.dockIcon!!,
                 contentDescription = null,
-                modifier = Modifier.size(if (largeText) 21.dp else 24.dp),
+                modifier = Modifier.size(if (largeText) 21.dp else 23.dp),
                 tint = contentColor,
             )
             Spacer(Modifier.height(2.dp))
@@ -784,9 +948,11 @@ internal fun Destination.belongsTo(topLevel: Destination): Boolean = when (this)
 internal fun navigationBackTarget(
     destination: Destination,
     previousTopLevelDestination: Destination,
+    dataDetailOrigin: Destination = Destination.DATA,
+    diagnosticsOrigin: Destination = Destination.SETTINGS,
 ): Destination = when (destination) {
-    Destination.DATA_DETAIL -> Destination.DATA
-    Destination.DIAGNOSTICS -> Destination.SETTINGS
+    Destination.DATA_DETAIL -> dataDetailOrigin
+    Destination.DIAGNOSTICS -> diagnosticsOrigin
     else -> previousTopLevelDestination
 }
 
@@ -799,12 +965,20 @@ private fun DestinationContent(
     appearance: UCloneAppearance,
     onAppearanceChange: (UCloneAppearance) -> Unit,
     openAppDetail: () -> Unit,
-    openActiveBackup: (String) -> Unit,
-    openPassiveBackup: (com.uclone.restore.model.RestoreBackupEntry) -> Unit,
+    openBackupDetail: (BackupBrowserEntry, Destination) -> Unit,
     openDiagnostics: () -> Unit,
+    openApps: () -> Unit,
+    openSettings: () -> Unit,
+    openDataCategory: (BackupBrowseCategory) -> Unit,
     onOpenHistory: () -> Unit,
+    openRecentTask: (Long) -> Unit,
+    onBackToBackups: () -> Unit,
+    dataCategory: BackupBrowseCategory,
+    onDataCategoryChange: (BackupBrowseCategory) -> Unit,
     dataDetailPackage: String?,
-    dataDetailRollbackId: String?,
+    dataDetailRef: BackupRef?,
+    historyEntryId: Long?,
+    showInlineTaskShortcut: Boolean,
     titleCollapseState: (Destination) -> MutableState<Boolean>,
 ) {
     val reduceMotion = rememberReduceMotionEnabled()
@@ -831,30 +1005,39 @@ private fun DestinationContent(
                 Destination.HOME -> HomeScreen(
                     state, viewModel, pageModifier, openAppDetail, onOpenHistory,
                     onOpenDiagnostics = openDiagnostics,
+                    onOpenApps = openApps,
+                    onOpenBackupCategory = openDataCategory,
+                    onOpenRecentTask = openRecentTask,
+                    showInlineTaskShortcut = showInlineTaskShortcut,
                 )
-                Destination.APPS -> AppListScreen(state, viewModel, pageModifier, openAppDetail, onOpenHistory)
+                Destination.APPS -> AppListScreen(state, viewModel, pageModifier, openAppDetail, onOpenHistory, showInlineTaskShortcut)
                 Destination.DATA -> DataScreen(
                     state = state,
-                    viewModel = viewModel,
                     modifier = pageModifier,
-                    openActiveBackup = openActiveBackup,
-                    openPassiveBackup = openPassiveBackup,
-                    onOpenHistory = onOpenHistory,
+                    selectedCategory = dataCategory,
+                    onSelectCategory = onDataCategoryChange,
+                    onOpenBackup = { openBackupDetail(it, Destination.DATA) },
+                    onOpenApps = openApps,
                 )
-                Destination.HISTORY -> HistoryScreen(state, viewModel, pageModifier)
+                Destination.HISTORY -> HistoryScreen(state, viewModel, pageModifier, initialTaskId = historyEntryId)
                 Destination.SETTINGS -> SettingsScreen(
-                    state, viewModel, pageModifier, openDiagnostics, onOpenHistory,
+                    state, viewModel, pageModifier, openDiagnostics,
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
                 )
                 Destination.DIAGNOSTICS -> DiagnosticsScreen(state, viewModel, pageModifier)
-                Destination.DETAIL -> AppDetailScreen(state, viewModel, pageModifier)
+                Destination.DETAIL -> AppDetailScreen(
+                    state, viewModel, pageModifier,
+                    onOpenSettings = openSettings,
+                    onOpenBackup = { openBackupDetail(it, Destination.DETAIL) },
+                )
                 Destination.DATA_DETAIL -> DataBackupDetailScreen(
                     state = state,
                     viewModel = viewModel,
                     modifier = pageModifier,
                     packageName = dataDetailPackage,
-                    rollbackId = dataDetailRollbackId,
+                    ref = dataDetailRef,
+                    onBackToBackups = onBackToBackups,
                 )
             }
         }
