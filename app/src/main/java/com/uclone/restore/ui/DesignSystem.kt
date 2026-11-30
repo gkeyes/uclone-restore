@@ -1,6 +1,21 @@
 package com.uclone.restore.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -58,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -76,9 +92,17 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -92,9 +116,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 /* =============================================================================================
  * Motion tokens (DESIGN_SYSTEM.md §1 動效). Every spec collapses to snap() when the system
@@ -454,9 +483,155 @@ fun VisibleSheetHost(visible: Boolean, content: @Composable () -> Unit) {
     SheetHost(if (visible) Unit else null) { content() }
 }
 
+/* Window-snapshot approach: ToolBox-Android @ 91a1c72 (MIT, Copyright 2026 Jian Chen).
+ * Use a bounded copy of our window: Android window blur targets this whole, full-screen Dialog,
+ * including the page outside the rounded panel. Only this panel's backdrop layer is blurred. */
+private class SheetBackdrop(
+    private val window: Window,
+    private val root: View,
+    private val width: Int,
+    private val height: Int,
+    private val layer: RenderNode,
+) {
+    private val location = IntArray(2)
+
+    fun draw(scope: DrawScope, coordinates: LayoutCoordinates?): Boolean {
+        if (coordinates?.isAttached != true || !root.isAttachedToWindow || root.width != width ||
+            root.height != height || window.isSheetSecure || !root.isHardwareAccelerated || !layer.hasDisplayList()
+        ) return false
+        val position = coordinates.localToScreen(Offset.Zero)
+        if (!position.x.isFinite() || !position.y.isFinite()) return false
+        root.getLocationOnScreen(location)
+        var drawn = false
+        scope.drawIntoCanvas {
+            val canvas = it.nativeCanvas
+            if (canvas.isHardwareAccelerated) {
+                val save = canvas.save()
+                try {
+                    canvas.translate(location[0] - position.x, location[1] - position.y)
+                    canvas.scale(width.toFloat() / layer.width, height.toFloat() / layer.height)
+                    canvas.drawRenderNode(layer)
+                    drawn = true
+                } finally {
+                    canvas.restoreToCount(save)
+                }
+            }
+        }
+        return drawn
+    }
+
+    // Drop the recorded bitmap with the layer, not while RenderThread might still be drawing it.
+    fun release() = layer.discardDisplayList()
+}
+
+private val Window.isSheetSecure: Boolean
+    get() = attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+
+private tailrec fun Context.findSheetActivityWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> if (baseContext === this) null else baseContext.findSheetActivityWindow()
+    else -> null
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+private suspend fun captureSheetBackdrop(source: Window, radiusPx: Float): SheetBackdrop? {
+    val root = source.peekDecorView() ?: return null
+    if (source.isSheetSecure || !root.isAttachedToWindow || !root.isHardwareAccelerated) return null
+    val width = root.width
+    val height = root.height
+    if (width <= 0 || height <= 0) return null
+    val scale = minOf(0.25f, 1024f / maxOf(width, height))
+    val bitmap = Bitmap.createBitmap(
+        (width * scale).roundToInt().coerceAtLeast(1),
+        (height * scale).roundToInt().coerceAtLeast(1),
+        Bitmap.Config.ARGB_8888,
+    )
+    return suspendCancellableCoroutine { result ->
+        try {
+            PixelCopy.request(source, bitmap, { status ->
+                if (!result.isActive || status != PixelCopy.SUCCESS || source.isSheetSecure ||
+                    !root.isAttachedToWindow || root.width != width || root.height != height
+                ) {
+                    bitmap.recycle()
+                    if (result.isActive) result.resume(null)
+                } else {
+                    val snapshot = blurSheetSnapshot(source, root, width, height, bitmap, radiusPx)
+                    result.resume(snapshot, onCancellation = { _, unused, _ -> unused?.release() })
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (_: RuntimeException) {
+            bitmap.recycle()
+            if (result.isActive) result.resume(null)
+        }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun blurSheetSnapshot(source: Window, root: View, width: Int, height: Int, bitmap: Bitmap, radiusPx: Float): SheetBackdrop? {
+    val layer = RenderNode("UCloneSheetBackdrop")
+    return try {
+        layer.setPosition(0, 0, bitmap.width, bitmap.height)
+        val canvas = layer.beginRecording()
+        try {
+            canvas.drawBitmap(bitmap, 0f, 0f, null)
+        } finally {
+            layer.endRecording()
+        }
+        layer.setRenderEffect(RenderEffect.createBlurEffect(
+            radiusPx * bitmap.width / width, radiusPx * bitmap.height / height, Shader.TileMode.CLAMP,
+        ))
+        SheetBackdrop(source, root, width, height, layer)
+    } catch (_: RuntimeException) {
+        layer.discardDisplayList()
+        bitmap.recycle()
+        null
+    }
+}
+
+@Composable
+private fun rememberSheetBackdrop(host: View, dialogView: View, dialogWindow: Window): SheetBackdrop? {
+    val reduceTransparency = rememberReduceTransparencyEnabled()
+    if (reduceTransparency || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    val configuration = LocalConfiguration.current
+    val radiusPx = with(LocalDensity.current) { 28.dp.toPx() }
+    // Resolve only this app's host window; never copy the display, IME, or the new dialog.
+    val source = (host.parent as? DialogWindowProvider)?.window ?: host.context.findSheetActivityWindow() ?: return null
+    if (source === dialogWindow || dialogWindow.isSheetSecure || source.isSheetSecure) return null
+    val sourceRoot = source.peekDecorView() ?: return null
+    var sourceLayoutGeneration by remember(sourceRoot) { mutableStateOf(0) }
+    DisposableEffect(sourceRoot) {
+        val listener = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) sourceLayoutGeneration++
+        }
+        sourceRoot.addOnLayoutChangeListener(listener)
+        onDispose { sourceRoot.removeOnLayoutChangeListener(listener) }
+    }
+    val generation = sourceLayoutGeneration
+    var backdrop by remember(sourceRoot, dialogView, configuration, radiusPx, generation) { mutableStateOf<SheetBackdrop?>(null) }
+    LaunchedEffect(sourceRoot, dialogView, configuration, radiusPx, generation) {
+        var acquired: SheetBackdrop? = null
+        try {
+            withTimeoutOrNull(1_500L) {
+                repeat(2) { withFrameNanos { } }
+                if (dialogView.isHardwareAccelerated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    acquired = captureSheetBackdrop(source, radiusPx)
+                }
+            } ?: return@LaunchedEffect
+            val snapshot = acquired ?: return@LaunchedEffect
+            if (!source.isSheetSecure && !dialogWindow.isSheetSecure) {
+                backdrop = snapshot
+                awaitCancellation()
+            }
+        } finally {
+            acquired?.release()
+        }
+    }
+    return backdrop
+}
+
 /**
- * Floating 34dp-radius sheet. The visible page remains under a light scrim, while the
- * independent dialog uses an opaque reading surface and never captures the host window.
+ * Floating 34dp-radius sheet. A real blurred host snapshot stays clipped to the plate; the page
+ * outside it has only the scrim. Without a valid hardware sample the plate is fully opaque.
  * Only the header drags, so steps, pickers and other body content can scroll independently.
  */
 @Composable
@@ -471,12 +646,15 @@ fun UCloneAlertSheet(
     val hosted = LocalSheetVisibility.current
     val visibility = hosted ?: remember { MutableTransitionState(false) }.apply { targetState = true }
     val reduceMotion = rememberReduceMotionEnabled()
+    val hostView = LocalView.current
     val dismiss = { if (visibility.targetState) onDismissRequest() }
     Dialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val dialogView = LocalView.current
+        val window = (dialogView.parent as? DialogWindowProvider)?.window
+        val backdrop = if (window != null) rememberSheetBackdrop(hostView, dialogView, window) else null
         SideEffect {
             window?.setDimAmount(0f)
             window?.setWindowAnimations(0)
@@ -524,18 +702,37 @@ fun UCloneAlertSheet(
                     slideOutVertically(UCloneMotion.exit<IntOffset>()) { it } + fadeOut(UCloneMotion.exit())
                 },
             ) {
+                val solidColor = MaterialTheme.ucloneColors.raised
+                val scrimColor = MaterialTheme.ucloneColors.scrim
+                val tintedGlass = solidColor.copy(alpha = if (solidColor.luminance() > 0.5f) 0.80f else 0.86f)
+                val bodyColor = if (backdrop == null) MaterialTheme.colorScheme.onSurfaceVariant else {
+                    lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, 0.32f)
+                }
+                var panelCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                val glass = if (backdrop != null) {
+                    Modifier.onGloballyPositioned { panelCoordinates = it }.drawBehind {
+                        // Observe the translation during drag/back so sampling stays on the host pixels.
+                        val shift = dragOffset + backProgress * backShiftPx
+                        drawRect(solidColor)
+                        if (shift.isFinite() && window?.isSheetSecure != true && backdrop.draw(this, panelCoordinates)) {
+                            drawRect(scrimColor)
+                            drawRect(tintedGlass)
+                        }
+                    }
+                } else Modifier
                 Surface(
                     modifier = modifier
                         .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .graphicsLayer { translationY = dragOffset + backProgress * backShiftPx },
                     shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.ucloneColors.raised,
+                    color = if (backdrop == null) solidColor else Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(0.5.dp, MaterialTheme.ucloneColors.glassHighlight),
                     shadowElevation = 16.dp,
                 ) {
-                    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = UCloneSpacing.sm)) {
+                    // The Surface clips this background layer to its 34dp outline; text is never blurred.
+                    Column(glass.padding(horizontal = 20.dp).padding(bottom = UCloneSpacing.sm)) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -576,7 +773,7 @@ fun UCloneAlertSheet(
                         if (text != null) {
                             CompositionLocalProvider(
                                 LocalTextStyle provides MaterialTheme.typography.bodyMedium,
-                                LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                                LocalContentColor provides bodyColor,
                             ) {
                                 Box(
                                     Modifier

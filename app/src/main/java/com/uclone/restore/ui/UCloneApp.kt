@@ -404,7 +404,6 @@ private fun CompactChromeBar(
     val page = MaterialTheme.colorScheme.background
     val foreground = MaterialTheme.colorScheme.onSurface
     val primary = MaterialTheme.colorScheme.primary
-    val solid = rememberReduceTransparencyEnabled()
     val scrimAlpha = animateFloatAsState(
         targetValue = if (titleCollapsed) 1f else 0f,
         animationSpec = motionSpec(UCloneMotion.effects()),
@@ -416,10 +415,7 @@ private fun CompactChromeBar(
         val narrow = maxWidth <= 335.dp
         val gutter = if (narrow) UCloneSpacing.sm else UCloneSpacing.md
         val gap = if (narrow) UCloneSpacing.xxs else UCloneSpacing.xs
-        val topFade = if (solid) Modifier.background(page) else Modifier.background(
-            Brush.verticalGradient(0f to page, 0.80f to page.copy(alpha = 0.94f), 1f to page.copy(alpha = 0f)),
-        )
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = scrimAlpha.value }.then(topFade))
+        Box(Modifier.matchParentSize().scrolledGlassChrome(page) { scrimAlpha.value })
 
         Row(
             modifier = Modifier.fillMaxSize().padding(top = safeTop).padding(horizontal = gutter)
@@ -677,9 +673,6 @@ internal fun FloatingTabBar(
         animationSpec = if (isDragging) UCloneMotion.pressIn() else UCloneMotion.effects(),
         label = "bottomNavigationLensLift",
     )
-    val largeText = useStackedLayoutForLargeText()
-    val readingInset = if (largeText) UCloneSpacing.xxs else 6.dp
-    val readingSideInset = if (largeText) UCloneSpacing.xxs else 7.dp
     LaunchedEffect(selectedIndex, isDragging, settleRevision, reduceMotion) {
         if (isDragging) return@LaunchedEffect
         // Hand the finger's last position to the spring before returning to the selected slot.
@@ -735,16 +728,8 @@ internal fun FloatingTabBar(
                     }
                 },
         ) {
+            // The entire capsule shares one live optical surface; there's no opaque inner plate.
             LiquidGlassSurface(role = GlassRole.BottomNavigation, modifier = Modifier.fillMaxSize()) {}
-            // Stable reading area, separate from the exposed, refracting rim of the 64dp capsule.
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = readingSideInset)
-                    .fillMaxWidth()
-                    .height(FloatingTabBarHeight - readingInset * 2)
-                    .background(palette.readingSurface, GlassCapsuleShape),
-            )
             if (itemWidth > FloatingTabLensGap * 2) {
                 val lift = { if (reduceMotion) 0f else liftProgress.value.coerceIn(0f, 1f) }
                 LiquidSelectionLens(

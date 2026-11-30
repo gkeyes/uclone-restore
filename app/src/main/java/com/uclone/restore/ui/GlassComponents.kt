@@ -38,8 +38,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -120,6 +125,30 @@ internal fun GlassBackdropHost(
 }
 
 @Composable
+internal fun Modifier.scrolledGlassChrome(page: Color, visibility: () -> Float): Modifier {
+    val backdrop = LocalGlassBackdrop.current
+    if (backdrop == null) return graphicsLayer { alpha = visibility() }.background(page)
+    val dark = page.luminance() < 0.5f
+    return graphicsLayer {
+        alpha = visibility()
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(0f to Color.Black, 0.68f to Color.Black, 1f to Color.Transparent),
+            blendMode = BlendMode.DstIn,
+        )
+    }.drawBackdrop(
+        backdrop = backdrop,
+        shape = { RectangleShape },
+        effects = { if (!size.isEmpty()) blur(10.dp.toPx()) },
+        highlight = null,
+        shadow = null,
+        onDrawSurface = { drawRect(page.copy(alpha = if (dark) 0.72f else 0.69f)) },
+    )
+}
+
+@Composable
 internal fun LiquidGlassSurface(
     role: GlassRole,
     modifier: Modifier = Modifier,
@@ -152,10 +181,10 @@ internal fun LiquidGlassSurface(
     val spec = role.spec()
     val navigationSurface = MaterialTheme.ucloneColors.navigationSurface.copy(alpha = 1f)
     val isLightSurface = navigationSurface.luminance() > 0.5f
-    val surfaceAlpha = if (role == GlassRole.BottomNavigation && isLightSurface) {
-        0.27f
-    } else {
-        spec.surfaceAlpha
+    val surfaceAlpha = when (role) {
+        GlassRole.BottomNavigation -> bottomTabTintAlpha(navigationSurface)
+        GlassRole.ToolbarControl -> if (isLightSurface) 0.48f else 0.58f
+        else -> spec.surfaceAlpha
     }
     val surfaceColor = (if (tint.isSpecified) tint else when (role) {
         GlassRole.SelectionLens, GlassRole.PrimaryAction -> MaterialTheme.colorScheme.primary
@@ -226,13 +255,15 @@ internal fun LiquidGlassSurface(
     }
 }
 
-private const val TabReadingAlpha = 0.96f
-private const val LiftedBackdropAlpha = 0.12f
+private const val LiftedBackdropAlpha = 0.08f
 private const val TabLabelMinimumContrast = 4.5f
+
+// One tint for the entire capsule, including the reading area. Keep a stronger dark tint
+// so white labels remain legible against bright backdrops, even as the lens lifts.
+private fun bottomTabTintAlpha(surface: Color): Float = if (surface.luminance() > 0.5f) 0.62f else 0.76f
 
 @Immutable
 internal data class GlassTabPalette(
-    val readingSurface: Color,
     val selectionInk: Color,
     val selectedForeground: Color,
     val unselectedForeground: Color,
@@ -245,16 +276,14 @@ internal fun glassTabPalette(): GlassTabPalette {
     return remember(surface, colors) {
         val isLight = surface.luminance() > 0.5f
         val extreme = if (isLight) Color.Black else Color.White
-        val readingSurface = surface.copy(alpha = TabReadingAlpha)
         val selectionInk = if (isLight) Color(0xFF1F2D42).copy(alpha = 0.065f)
         else Color(0xFFDEE7FC).copy(alpha = 0.075f)
-        // Bound the reading area against black/white scenery even while the lifted lens passes
-        // over it. Keep the accent where readable; otherwise darken/lighten it toward neutral.
+        // Bound contrast against black/white scenery even while the lifted lens adds its own sample.
+        val baseTint = surface.copy(alpha = bottomTabTintAlpha(surface))
         val worstBacking = selectionInk.compositeOver(
-            extreme.copy(alpha = LiftedBackdropAlpha).compositeOver(readingSurface.compositeOver(extreme)),
+            extreme.copy(alpha = LiftedBackdropAlpha).compositeOver(baseTint.compositeOver(extreme)),
         )
         GlassTabPalette(
-            readingSurface = readingSurface,
             selectionInk = selectionInk,
             selectedForeground = readableTabColor(colors.primary, colors.onSurface, worstBacking),
             unselectedForeground = readableTabColor(colors.onSurface, colors.onSurface, worstBacking),
@@ -378,11 +407,11 @@ private fun GlassRole.spec(): GlassSpec = when (this) {
     )
 
     GlassRole.BottomNavigation -> GlassSpec(
-        // Keep live optics, but keep scrolling glyphs from stretching into the bottom rim.
-        blurDp = 3f,
+        // Soften text moving behind the glass without hiding the colour and shapes below.
+        blurDp = 6f,
         refractionHeightDp = 16f,
         refractionAmountDp = 14f,
-        surfaceAlpha = 0.38f,
+        surfaceAlpha = 0.66f,
         useVibrancy = true,
     )
 
