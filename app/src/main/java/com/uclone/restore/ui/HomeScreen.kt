@@ -2,49 +2,50 @@ package com.uclone.restore.ui
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uclone.restore.model.AppEntry
 import com.uclone.restore.model.StepStatus
@@ -52,6 +53,7 @@ import com.uclone.restore.model.TaskStep
 import com.uclone.restore.model.UCloneSettings
 import com.uclone.restore.model.User10CeState
 import com.uclone.restore.sync.AppDataState
+import com.uclone.restore.sync.TaskOutcome
 import com.uclone.restore.util.Formatters
 
 @Composable
@@ -61,64 +63,69 @@ fun HomeScreen(
     modifier: Modifier,
     openDetail: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf<HomeConfirm?>(null) }
-    LazyColumn(
-        state = rememberCollapsingLazyListState(),
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(
-            top = LocalTopBarContentPadding.current,
-            bottom = LocalBottomBarContentPadding.current,
-        ),
-        verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
-    ) {
-        item {
-            TopLevelHeader(
-                title = "UClone",
-                description = "系统状态与常用 App",
-                taskActive = state.currentTask.task != null,
-                onOpenHistory = onOpenHistory,
-            )
-        }
-        item { SystemHealthSection(state, viewModel) }
-        if (state.currentTask.task != null) item { CurrentTaskCard(state) }
-        item { SectionLabel("收藏 App", "每个 App 只突出当前状态对应的主动作。", count = state.favoriteApps.size) }
-        if (state.favoriteApps.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = Icons.Default.StarBorder,
-                    title = "暂无收藏",
-                    message = "在 App 页面点星标后，常用 App 会显示在这里。",
+    Box(modifier.fillMaxSize()) {
+        LazyColumn(
+            state = rememberCollapsingLazyListState(),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(
+                top = LocalTopBarContentPadding.current,
+                bottom = LocalBottomBarContentPadding.current,
+            ),
+            verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
+        ) {
+            item(key = "home_header") {
+                TopLevelHeader(
+                    title = "UClone",
+                    description = "查看双系统状态，切换常用 App 的数据。",
+                    taskActive = state.currentTask.task != null,
+                    onOpenHistory = onOpenHistory,
                 )
             }
-        } else {
+            item(key = "environment") { SystemHealthSection(state, viewModel, onOpenDiagnostics) }
+            if (state.currentTask.task != null) item(key = "current-task") { CurrentTaskCard(state) }
             item(key = "favorite-apps") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.ucloneColors.groupedSurface,
-                ) {
-                    Column {
-                        state.favoriteApps.forEachIndexed { index, app ->
-                            FavoriteAppRow(
-                                app = app,
-                                dataState = state.dataStateFor(app.packageName),
-                                showDivider = index < state.favoriteApps.lastIndex,
-                                onOpen = {
-                                    viewModel.selectPackage(app.packageName)
-                                    openDetail()
-                                },
-                                onPush = { confirm = HomeConfirm.Push(app.packageName, app.label) },
-                                onSwitch = { confirm = HomeConfirm.Switch(app.packageName, app.label) },
-                                onRestore = { confirm = HomeConfirm.Restore(app.packageName, app.label) },
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SectionLabel("收藏 App", count = state.favoriteApps.size)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.ucloneColors.groupedSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        if (state.favoriteApps.isEmpty()) {
+                            EmptyState(
+                                icon = Icons.Default.StarBorder,
+                                title = "暂无收藏",
+                                message = "在 App 页面点星标后，常用 App 会显示在这里。",
                             )
+                        } else {
+                            Column {
+                                state.favoriteApps.forEachIndexed { index, app ->
+                                    key(app.packageName) {
+                                        FavoriteAppRow(
+                                            app = app,
+                                            dataState = state.dataStateFor(app.packageName),
+                                            showDivider = index < state.favoriteApps.lastIndex,
+                                            onOpen = {
+                                                viewModel.selectPackage(app.packageName)
+                                                openDetail()
+                                            },
+                                            onPush = { confirm = HomeConfirm.Push(app.packageName, app.label) },
+                                            onSwitch = { confirm = HomeConfirm.Switch(app.packageName, app.label) },
+                                            onRestore = { confirm = HomeConfirm.Restore(app.packageName, app.label) },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        TaskMilestoneLiveRegion(state.currentTask.task, Modifier.align(Alignment.CenterEnd))
     }
     SheetHost(confirm) { action ->
         HomeConfirmDialog(
@@ -141,147 +148,151 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel) {
+private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel, onOpenDiagnostics: () -> Unit) {
     val env = state.environment
-    val usable = env?.root?.ok == true && env.dataAdbWritable.ok && env.user10Present
-    val cloneRunning = env?.user10CeState is User10CeState.StartedLocked ||
-        env?.user10CeState is User10CeState.RunningUnlocked
-    val accent = if (usable) MaterialTheme.ucloneColors.success else MaterialTheme.ucloneColors.warning
-    val accentContainer = if (usable) {
-        MaterialTheme.ucloneColors.successContainer
-    } else {
-        MaterialTheme.ucloneColors.warningContainer
+    val cloneState = env?.user10CeState
+    val cloneRunning = cloneState is User10CeState.StartedLocked || cloneState is User10CeState.RunningUnlocked
+    val currentUserId = env?.currentUser?.trim()?.removePrefix("user")?.toIntOrNull()
+    val mainUserId = state.settings.mainUserId
+    val cloneUserId = state.settings.cloneUserId
+    val workspaceReady = env?.let { it.dataAdbWritable.ok && it.snapshotDirReady.ok } == true
+    // These are display facts, not new conditions on any action.
+    val (title, detail) = when {
+        env == null -> "尚未检测" to "重新检测可了解 Root、工作区与双系统状态。"
+        !env.root.ok -> "Root 未就绪" to "Root 检查未通过，工作区状态需核查。"
+        !workspaceReady -> "工作区需检查" to "工作区写入或备份目录检查未通过。"
+        !env.user0Present || !env.user10Present -> "用户状态需检查" to "尚未确认主系统与分身用户均存在。"
+        cloneState is User10CeState.StartedLocked -> "分身未解锁" to "Root 和工作区正常，分身 CE 数据暂不可用。"
+        cloneState is User10CeState.NotStarted -> "分身未启动" to "Root 和工作区正常，分身尚未运行。"
+        cloneState is User10CeState.RunningUnlocked -> "环境就绪" to "Root 已授权，备份目录可写。"
+        else -> "分身状态需检查" to "Root 和工作区正常，分身数据解锁状态未确认。"
     }
-    val largeText = useStackedLayoutForLargeText()
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.ucloneColors.groupedSurface,
-        border = BorderStroke(0.5.dp, accent.copy(alpha = 0.18f)),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
+    val ready = env?.root?.ok == true && workspaceReady && env.user0Present && env.user10Present &&
+        cloneState is User10CeState.RunningUnlocked
+    val colors = MaterialTheme.ucloneColors
+    val tone = colors.tone(
+        when {
+            env == null -> StatusTone.NEUTRAL
+            ready -> StatusTone.SUCCESS
+            else -> StatusTone.WARNING
+        },
+    )
+    val mainSummary = when {
+        env == null -> "尚未检测"
+        currentUserId == mainUserId -> "当前 Android 用户"
+        !env.user0Present -> "用户未确认"
+        currentUserId == null -> "用户存在，当前用户未确认"
+        else -> "用户存在，非当前用户"
+    }
+    val cloneSummary = when {
+        env == null -> "尚未检测"
+        !env.root.ok && !env.user10Present -> "分身用户未确认"
+        else -> cloneState?.userFacingLabel ?: "状态未知"
+    }
+    val cloneStatus = if (currentUserId == cloneUserId) "当前 Android 用户 · $cloneSummary" else cloneSummary
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionLabel("运行环境")
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.groupedSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        "系统状态",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        when {
-                            env == null -> "尚未检测"
-                            usable -> "可以开始切换"
-                            else -> "需要先处理环境"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        when {
-                            env == null -> "先读取 Root、工作区与分身用户状态。"
-                            usable -> "Root、工作区与分身用户均已通过基础检查。"
-                            else -> "至少一项关键条件尚未确认，数据操作暂不建议开始。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    modifier = Modifier.size(44.dp),
-                    shape = CircleShape,
-                    color = accentContainer,
-                    contentColor = accent,
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (usable) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StatusChip(env?.root?.ok == true, if (env?.root?.ok == true) "Root 正常" else "Root 未就绪")
-                StatusChip(env?.user10Present == true, "分身 user${state.settings.cloneUserId}")
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.ucloneColors.elevatedSurface,
-            ) {
-                if (largeText) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        InfoRow("当前用户", env?.currentUser ?: "未检测")
-                        InfoRow("分身系统", env?.user10CeState?.cloneLifecycleLabel ?: "未检测")
-                        InfoRow("数据解锁", env?.user10CeState?.userFacingLabel ?: "未检测")
-                    }
-                } else {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
+                val stack = useStackedLayoutForLargeText() || maxWidth < 248.dp
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        HealthMetric("当前用户", env?.currentUser ?: "未检测", Modifier.weight(0.8f))
-                        HealthMetricDivider()
-                        HealthMetric(
-                            "分身系统",
-                            env?.user10CeState?.cloneLifecycleLabel ?: "未检测",
-                            Modifier.weight(1f),
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            modifier = Modifier.size(44.dp),
+                            shape = CircleShape,
+                            color = tone.container,
+                            contentColor = tone.content,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    when {
+                                        env == null -> Icons.Default.Info
+                                        ready -> Icons.Default.CheckCircle
+                                        else -> Icons.Default.WarningAmber
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StatusBadge(
+                            when (env?.root?.ok) {
+                                true -> "Root 正常"
+                                false -> "Root 未就绪"
+                                null -> "Root 未检测"
+                            },
+                            if (env?.root?.ok == true) colors.success else tone.content,
                         )
-                        HealthMetricDivider()
-                        HealthMetric(
-                            "数据解锁",
-                            env?.user10CeState?.userFacingLabel ?: "未检测",
-                            Modifier.weight(1.15f),
+                        StatusBadge(
+                            when {
+                                env == null -> "工作区未检测"
+                                !env.root.ok -> "工作区未确认"
+                                !env.dataAdbWritable.ok -> "工作区不可写"
+                                !env.snapshotDirReady.ok -> "备份目录未就绪"
+                                else -> "工作区可写"
+                            },
+                            if (workspaceReady && env?.root?.ok == true) colors.success else tone.content,
                         )
                     }
-                }
-            }
-            if (largeText) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    InlineActionButton(
-                        text = "重新检测",
-                        onClick = viewModel::refreshEnvironment,
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        icon = Icons.Default.Refresh,
-                    )
-                    if (env != null) {
-                        InlineActionButton(
-                            text = if (cloneRunning) "关闭分身" else "启动分身",
-                            onClick = if (cloneRunning) viewModel::stopCloneUser else viewModel::startCloneUser,
-                            modifier = Modifier.fillMaxWidth(),
-                            danger = cloneRunning,
-                            icon = if (cloneRunning) Icons.Default.PowerSettingsNew else Icons.Default.PlayArrow,
+                        shape = RoundedCornerShape(UCloneRadius.row),
+                        color = colors.elevatedSurface,
+                    ) {
+                        if (stack) {
+                            Column {
+                                HealthUserCell("主系统", mainUserId, mainSummary, Icons.Default.PhoneAndroid)
+                                HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+                                HealthUserCell("分身系统", cloneUserId, cloneStatus, Icons.Default.Apps)
+                            }
+                        } else {
+                            Row {
+                                HealthUserCell("主系统", mainUserId, mainSummary, Icons.Default.PhoneAndroid, Modifier.weight(1f))
+                                HealthUserCell("分身系统", cloneUserId, cloneStatus, Icons.Default.Apps, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (currentUserId != null && currentUserId != mainUserId && currentUserId != cloneUserId) {
+                        Text(
+                            "当前 Android 用户：user$currentUserId",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    InlineActionButton(
-                        text = "重新检测",
-                        onClick = viewModel::refreshEnvironment,
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Default.Refresh,
-                    )
-                    if (env != null) {
-                        InlineActionButton(
-                            text = if (cloneRunning) "关闭分身" else "启动分身",
-                            onClick = if (cloneRunning) viewModel::stopCloneUser else viewModel::startCloneUser,
-                            modifier = Modifier.weight(1f),
-                            danger = cloneRunning,
-                            icon = if (cloneRunning) Icons.Default.PowerSettingsNew else Icons.Default.PlayArrow,
-                        )
+                    val actionModifier = if (stack) Modifier.fillMaxWidth() else Modifier
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        InlineActionButton("重新检测", viewModel::refreshEnvironment, actionModifier, icon = Icons.Default.Refresh)
+                        InlineActionButton("环境诊断", onOpenDiagnostics, actionModifier, icon = Icons.Default.Info)
+                        if (env != null) {
+                            InlineActionButton(
+                                text = if (cloneRunning) "关闭分身" else "启动分身",
+                                onClick = if (cloneRunning) viewModel::stopCloneUser else viewModel::startCloneUser,
+                                modifier = actionModifier,
+                                danger = cloneRunning,
+                                icon = if (cloneRunning) Icons.Default.PowerSettingsNew else Icons.Default.PlayArrow,
+                            )
+                        }
                     }
                 }
             }
@@ -290,44 +301,40 @@ private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel) {
 }
 
 @Composable
-private fun HealthMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(horizontal = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+private fun HealthUserCell(label: String, id: Int, status: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    Row(
+        modifier.padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-        Text(
-            value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Surface(
+            modifier = Modifier.size(30.dp),
+            shape = RoundedCornerShape(UCloneRadius.small),
+            color = MaterialTheme.ucloneColors.groupedSurface,
+            contentColor = MaterialTheme.colorScheme.primary,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp))
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("user$id", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+        }
     }
-}
-
-@Composable
-private fun HealthMetricDivider() {
-    Box(
-        Modifier
-            .width(0.5.dp)
-            .height(34.dp)
-            .background(MaterialTheme.ucloneColors.separator.copy(alpha = 0.65f)),
-    )
 }
 
 @Composable
 internal fun CurrentTaskCard(state: UiState) {
     val task = state.currentTask.task ?: return
     val largeText = useStackedLayoutForLargeText()
-    val activeStep = task.currentStage?.let { TaskStep(it.displayLabel, StepStatus.RUNNING) }
-        ?: state.currentTask.steps.firstOrNull { it.status == StepStatus.RUNNING }
-        ?: state.currentTask.steps.lastOrNull { it.status == StepStatus.SUCCESS }
+    val restoreResult = TaskOutcome.restoreHistoryResult(task)
+    val activeStep = if (restoreResult == null) {
+        task.currentStage?.let { TaskStep(it.displayLabel, StepStatus.RUNNING) }
+            ?: state.currentTask.steps.firstOrNull { it.status == StepStatus.RUNNING }
+            ?: state.currentTask.steps.lastOrNull { it.status == StepStatus.SUCCESS }
+    } else null
     SectionCard("当前任务") {
         if (largeText) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -355,6 +362,9 @@ internal fun CurrentTaskCard(state: UiState) {
                 }
                 activeStep?.let { StatusBadge(it.label, it.status.homeBadgeColor()) }
             }
+        }
+        restoreResult?.let {
+            RestoreSideSummary(it, modifier = Modifier.padding(vertical = 6.dp))
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
@@ -462,7 +472,7 @@ private fun FavoriteAppRow(
         HorizontalDivider(
             modifier = Modifier.padding(start = 64.dp),
             thickness = 0.5.dp,
-                    color = MaterialTheme.ucloneColors.separator,
+            color = MaterialTheme.ucloneColors.separator,
         )
     }
 }
@@ -496,15 +506,13 @@ private fun HomeConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val title = when (action) {
-        is HomeConfirm.Push -> "推送到分身"
-        is HomeConfirm.Switch -> "切换到分身态"
-        is HomeConfirm.Restore -> "还原主系统态"
-    }
-    val body = when (action) {
-        is HomeConfirm.Push -> "来源：user${settings.mainUserId} 当前 ${action.label} 数据。\n目标：user${settings.cloneUserId} 分身 App 数据。\n保护：执行前保存分身回滚。\n后果：覆盖分身当前数据，不改变首页切换标记。"
-        is HomeConfirm.Switch -> SwitchPolicyText.switchToCloneConfirmation(settings, hasMainReturnPoint)
-        is HomeConfirm.Restore -> SwitchPolicyText.restoreConfirmation(settings)
+    val (title, body) = when (action) {
+        is HomeConfirm.Push -> "推送到分身" to "来源：user${settings.mainUserId} 当前 ${action.label} 数据。\n目标：user${settings.cloneUserId} 分身 App 数据。\n保护：执行前保存分身回滚。\n后果：覆盖分身当前数据，不改变首页切换标记。"
+        is HomeConfirm.Switch -> "切换到分身态" to SwitchPolicyText.switchToCloneConfirmation(settings, hasMainReturnPoint)
+        is HomeConfirm.Restore -> {
+            RestoreReviewSheet(settings, action.label, action.packageName, onDismiss, onConfirm)
+            return
+        }
     }
     UCloneAlertSheet(
         onDismissRequest = onDismiss,

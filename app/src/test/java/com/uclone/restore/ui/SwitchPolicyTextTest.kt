@@ -1,5 +1,6 @@
 package com.uclone.restore.ui
 
+import com.uclone.restore.model.CloneReturnPlan
 import com.uclone.restore.model.CloneSessionPolicy
 import com.uclone.restore.model.MainReturnPointPolicy
 import com.uclone.restore.model.SwitchSafetyMode
@@ -7,27 +8,69 @@ import com.uclone.restore.model.UCloneSettings
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class SwitchPolicyTextTest {
     @Test
-    fun everyReturnCombinationExplainsItsCopyCountAndUser10Effect() {
+    fun everyReturnCombinationExplainsItsCopyCountAndWritesInOrder() {
+        val settings = UCloneSettings(mainUserId = 2, cloneUserId = 11)
+        val fast = settings.copy(switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST)
+        val discard = settings.copy(cloneSessionPolicy = CloneSessionPolicy.DISCARD_ON_MAIN_RETURN)
         val cases = listOf(
-            UCloneSettings() to Pair("3 次完整写入", "同步到 user10"),
-            UCloneSettings(switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST) to
-                Pair("2 次完整写入", "同步 user0 当前分数据到 user10"),
-            UCloneSettings(cloneSessionPolicy = CloneSessionPolicy.DISCARD_ON_MAIN_RETURN) to
-                Pair("2 次完整写入", "不更新 user10"),
-            UCloneSettings(
-                cloneSessionPolicy = CloneSessionPolicy.DISCARD_ON_MAIN_RETURN,
-                switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST,
-            ) to Pair("仅 1 次完整写入", "不更新 user10"),
+            Triple(settings, CloneReturnPlan.SYNC_SAFE, 3),
+            Triple(fast, CloneReturnPlan.SYNC_FAST, 2),
+            Triple(discard, CloneReturnPlan.DISCARD_SAFE, 2),
+            Triple(discard.copy(switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST), CloneReturnPlan.DISCARD_FAST, 1),
         )
 
-        cases.forEach { (settings, expected) ->
-            val summary = SwitchPolicyText.planSummary(settings.copy(cloneUserId = 10))
-            assertContains(summary, expected.first)
-            assertContains(summary, expected.second)
+        cases.forEach { (caseSettings, plan, passCount) ->
+            val review = SwitchPolicyText.restoreReview(caseSettings)
+            assertEquals(plan, review.plan)
+            assertContains(review.copyCount, "$passCount 次完整写入")
+            assertContains(SwitchPolicyText.planSummary(caseSettings), "$passCount 次完整写入")
+            assertContains(SwitchPolicyText.restoreConfirmation(caseSettings), "$passCount 次完整写入")
+            assertEquals(RestoreWritePath("还原 MAIN", "固定 MAIN 返回点", "主系统 user2"), review.paths.last())
+            assertEquals(!plan.createsCheckpoint, review.dangerous)
+            if (plan.syncsCloneUser) {
+                assertEquals(2, review.paths.size)
+                assertContains(review.paths.first().source, "主系统 user2 当前分数据")
+                assertEquals("分身系统 user11", review.paths.first().target)
+                assertContains(review.cloneProtection, "不备份分身侧的原数据")
+                assertContains(review.failure, "同步失败时不会开始还原 MAIN")
+            } else {
+                assertEquals(1, review.paths.size)
+                assertContains(review.cloneProtection, "不读取或改写分身侧 App 数据")
+                assertFalse("分身已同步" in review.failure)
+            }
+            if (plan.createsCheckpoint) {
+                assertContains(requireNotNull(review.preparation), "主系统 user2 当前分数据的临时检查点")
+                assertContains(review.mainProtection, "只保护主系统")
+                assertContains(review.mainProtection, "不保证进程终止或断电后的恢复")
+            } else {
+                assertNull(review.preparation)
+                assertContains(review.mainProtection, "无法自动回滚")
+                assertContains(review.failure, "UNKNOWN")
+            }
         }
+    }
+
+    @Test
+    fun confirmActionsDistinguishEveryPlanAndExplainThatSyncIsNotRolledBack() {
+        val settings = UCloneSettings()
+        val syncSafe = SwitchPolicyText.restoreReview(settings)
+        val syncFast = SwitchPolicyText.restoreReview(settings.copy(switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST))
+        val discard = settings.copy(cloneSessionPolicy = CloneSessionPolicy.DISCARD_ON_MAIN_RETURN)
+        val discardSafe = SwitchPolicyText.restoreReview(discard)
+        val discardFast = SwitchPolicyText.restoreReview(discard.copy(switchSafetyMode = SwitchSafetyMode.DANGEROUS_FAST))
+
+        assertContains(syncSafe.paths.first().source, "检查点")
+        assertFalse("检查点" in syncFast.paths.first().source)
+        assertContains(syncSafe.failure, "分身已完成的同步不会撤销")
+        assertEquals("同步并还原", syncSafe.confirmLabel)
+        assertEquals("快速同步并还原", syncFast.confirmLabel)
+        assertEquals("仅还原主系统", discardSafe.confirmLabel)
+        assertEquals("仅还原（快速）", discardFast.confirmLabel)
     }
 
     @Test

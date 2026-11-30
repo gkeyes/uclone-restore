@@ -49,6 +49,7 @@ import com.uclone.restore.model.PassiveBackupStateKind
 import com.uclone.restore.model.RiskLevel
 import com.uclone.restore.model.UCloneSettings
 import com.uclone.restore.sync.AppDataState
+import com.uclone.restore.sync.TaskOutcome
 import com.uclone.restore.util.Formatters
 
 @Composable
@@ -245,6 +246,10 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
         if (task?.packageName == app.packageName && (state.busy || state.currentTask.steps.isNotEmpty())) {
             SectionCard("任务进度") {
                 Text(task.type.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TaskOutcome.restoreHistoryResult(task)?.let { result ->
+                    Text(task.status.displayName, style = MaterialTheme.typography.labelLarge)
+                    RestoreSideSummary(result, modifier = Modifier.padding(vertical = 6.dp))
+                }
                 if (state.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
@@ -381,6 +386,8 @@ fun AppDetailScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifi
         ConfirmDialog(
             action = action,
             highRisk = state.selectedApp?.riskLevel != RiskLevel.NORMAL,
+            appLabel = app?.label.orEmpty(),
+            packageName = state.selectedPackage.orEmpty(),
             settings = state.settings,
             hasMainReturnPoint = mainReturnPoint != null,
             installTargetLabel = installTargetUserId?.let { "user$it" },
@@ -872,6 +879,8 @@ private enum class ConfirmAction {
 private fun ConfirmDialog(
     action: ConfirmAction,
     highRisk: Boolean,
+    appLabel: String,
+    packageName: String,
     settings: UCloneSettings,
     hasMainReturnPoint: Boolean,
     installTargetLabel: String?,
@@ -880,7 +889,17 @@ private fun ConfirmDialog(
 ) {
     val title = when (action) {
         ConfirmAction.SWITCH -> "切换到分身态"
-        ConfirmAction.RESTORE_SWITCH -> "还原主系统态"
+        ConfirmAction.RESTORE_SWITCH -> {
+            RestoreReviewSheet(
+                settings = settings,
+                appLabel = appLabel,
+                packageName = packageName,
+                onDismiss = onDismiss,
+                onConfirm = onConfirm,
+                highRisk = highRisk,
+            )
+            return
+        }
         ConfirmAction.UPDATE_MAIN_RETURN_POINT -> "更新固定 MAIN 返回点"
         ConfirmAction.CAPTURE -> "建立主动备份"
         ConfirmAction.RESTORE -> "用 active 快照恢复 user${settings.mainUserId}"
@@ -895,7 +914,7 @@ private fun ConfirmDialog(
     }
     val body = when (action) {
         ConfirmAction.SWITCH -> SwitchPolicyText.switchToCloneConfirmation(settings, hasMainReturnPoint)
-        ConfirmAction.RESTORE_SWITCH -> SwitchPolicyText.restoreConfirmation(settings)
+        ConfirmAction.RESTORE_SWITCH -> return
         ConfirmAction.UPDATE_MAIN_RETURN_POINT -> "只会读取 UClone 已明确记录为 MAIN 的 user${settings.mainUserId} 当前数据，完整验证后替换返回点。自动更新策略启用时，明确 MAIN 状态下的正常切换也会更新。"
         ConfirmAction.CAPTURE -> "将读取分身系统当前最新数据，并保存为 active 主动备份。旧 active 主动备份会移动到 history。"
         ConfirmAction.RESTORE -> "将使用已保存的 active 主动备份恢复主系统数据。这不会重新读取分身最新数据。"
