@@ -102,7 +102,20 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: gradle --no-daemon :app:connectedMinifiedTestAndroidTest
+          script: >-
+            bash -c 'gradle --no-daemon :app:connectedMinifiedTestAndroidTest
+            || { test_result=$?; adb logcat -d -b crash -t 250 || true; exit "$test_result"; }'
+
+      - name: Upload R8 UI contract reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8-ui-contract-report-${{ github.run_attempt }}
+          path: |
+            app/build/outputs/androidTest-results/connected/
+            app/build/reports/androidTests/connected/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify fixed release signatures
         run: |
