@@ -28,7 +28,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -36,12 +36,12 @@ jobs:
           packages: platform-tools
 
       - name: Install Android platform
-        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager --install 'platforms;android-37.1' 'build-tools;37.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
+          gradle-version: "9.9.2"
 
       - name: Decode release keystore
         if: env.HAS_RELEASE_SIGNING == 'true'
@@ -106,7 +106,7 @@ jobs:
 
       - name: Verify fixed release signatures
         run: |
-          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
           "$APKSIGNER" verify --verbose --print-certs launcher-module/build/outputs/apk/release/launcher-module-release.apk
           "$APKSIGNER" verify --verbose --print-certs crossuser-probe-app/build/outputs/apk/release/crossuser-probe-app-release.apk
@@ -122,17 +122,35 @@ jobs:
       - name: Package commit-pinned preview artifacts
         run: |
           SHORT_SHA="${GITHUB_SHA::12}"
-          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          METADATA=$(python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          def apk_version(module):
+              metadata = Path(module) / 'build/outputs/apk/release/output-metadata.json'
+              [apk] = json.loads(metadata.read_text(encoding='utf-8'))['elements']
+              version, code = apk['versionName'], apk['versionCode']
+              if not re.fullmatch(r'[0-9][A-Za-z0-9.+-]*', version) or not isinstance(code, int) or code <= 0:
+                  raise ValueError(f'Invalid APK version metadata for {module}')
+              return version, code
+
+          app_version, app_code = apk_version('app')
+          print(app_version, app_code, apk_version('launcher-module')[0], apk_version('crossuser-probe-app')[0])
+          PY
+          )
+          read -r APP_VERSION APP_CODE MODULE_VERSION PROBE_VERSION <<< "$METADATA"
+          echo "ARTIFACT_NAME=uclone-$APP_VERSION-$SHORT_SHA" >> "$GITHUB_ENV"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/uclone-restore-0.4.0-$SHORT_SHA-release.apk"
-          cp launcher-module/build/outputs/apk/release/launcher-module-release.apk "dist/uclone-launcher-module-0.4.0-$SHORT_SHA-release.apk"
-          cp crossuser-probe-app/build/outputs/apk/release/crossuser-probe-app-release.apk "dist/uclone-crossuser-probe-0.4.0-$SHORT_SHA-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/uclone-restore-$APP_VERSION-$SHORT_SHA-release.apk"
+          cp launcher-module/build/outputs/apk/release/launcher-module-release.apk "dist/uclone-launcher-module-$MODULE_VERSION-$SHORT_SHA-release.apk"
+          cp crossuser-probe-app/build/outputs/apk/release/crossuser-probe-app-release.apk "dist/uclone-crossuser-probe-$PROBE_VERSION-$SHORT_SHA-release.apk"
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
-          printf 'version=0.4.0\ncommit=%s\nsigning=fixed-release\n' "$GITHUB_SHA" > dist/BUILD-MANIFEST.txt
+          printf 'version=%s\nversionCode=%s\ncommit=%s\nsigning=fixed-release\n' "$APP_VERSION" "$APP_CODE" "$GITHUB_SHA" > dist/BUILD-MANIFEST.txt
 
       - name: Upload fixed-signed preview bundle
         uses: actions/upload-artifact@v4
         with:
-          name: uclone-0.4.0-${{ env.SHORT_SHA }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: dist/
           if-no-files-found: error
