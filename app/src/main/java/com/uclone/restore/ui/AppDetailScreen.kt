@@ -135,10 +135,49 @@ internal fun AppDetailScreen(
         AppDataSourcePanel(
             settings = state.settings,
             dataState = state.selectedDataState,
-            hasMainReturnPoint = mainReturnPoint != null,
+            mainReturnPointTime = mainReturnPoint?.createdAt,
             onSwitch = { confirm = ConfirmAction.SWITCH },
             onRestore = { confirm = ConfirmAction.RESTORE_SWITCH },
         )
+        SectionCard("备份工具") {
+            ToolRow(
+                title = "备份主系统",
+                description = "读取当前 user${state.settings.mainUserId} 数据，生成一份独立命名备份。",
+                actionLabel = "备份",
+                icon = Icons.Default.CloudDownload,
+                onClick = { backupDialog = BackupDialogKind.MAIN },
+                primary = true,
+                actionVariant = ToolRowActionVariant.Pill,
+            )
+            ToolRow(
+                title = "备份分系统",
+                description = "读取当前 user${state.settings.cloneUserId} 数据，生成一份独立命名备份。",
+                actionLabel = "备份",
+                icon = Icons.Default.CloudDownload,
+                onClick = { backupDialog = BackupDialogKind.CLONE },
+                primary = true,
+                actionVariant = ToolRowActionVariant.Pill,
+                showDivider = false,
+            )
+        }
+        if (appBackups.isEmpty()) {
+            SectionCard("当前应用的备份") {
+                EmptyState(
+                    icon = Icons.Default.Storage,
+                    title = "暂无备份",
+                    message = "先使用上方备份工具生成一份命名备份。",
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs)) {
+                SectionHeaderText("当前应用的备份 · ${appBackups.size}")
+                Column {
+                    appBackups.forEachIndexed { index, entry ->
+                        BackupBrowseRow(entry, app.label, index == 0, index == appBackups.lastIndex) { onOpenBackup(entry) }
+                    }
+                }
+            }
+        }
         SectionCard("安装状态") {
             InfoRow("主系统 user${state.settings.mainUserId}", if (app.user0Installed) "已安装 UID ${app.user0Uid}" else "未安装")
             InfoRow("分身 user${state.settings.cloneUserId}", if (app.user10Installed) "已安装 UID ${app.user10Uid}" else "未安装")
@@ -173,27 +212,7 @@ internal fun AppDetailScreen(
                 )
             }
         }
-        SectionCard("备份工具") {
-            ToolRow(
-                title = "备份主系统",
-                description = "读取当前 user${state.settings.mainUserId} 数据，生成一份独立命名备份。",
-                actionLabel = "备份",
-                icon = Icons.Default.CloudDownload,
-                onClick = { backupDialog = BackupDialogKind.MAIN },
-                primary = true,
-                actionVariant = ToolRowActionVariant.Pill,
-            )
-            ToolRow(
-                title = "备份分系统",
-                description = "读取当前 user${state.settings.cloneUserId} 数据，生成一份独立命名备份。",
-                actionLabel = "备份",
-                icon = Icons.Default.CloudDownload,
-                onClick = { backupDialog = BackupDialogKind.CLONE },
-                primary = true,
-                actionVariant = ToolRowActionVariant.Pill,
-                showDivider = false,
-            )
-        }
+        AppDefaultScope(settings = state.settings, onOpenSettings = onOpenSettings)
         SectionCard("恢复工具") {
             ToolRow(
                 title = "选择恢复",
@@ -230,25 +249,6 @@ internal fun AppDetailScreen(
                 showDivider = false,
             )
         }
-        if (appBackups.isEmpty()) {
-            SectionCard("当前应用的备份") {
-                EmptyState(
-                    icon = Icons.Default.Storage,
-                    title = "暂无备份",
-                    message = "先使用上方备份工具生成一份命名备份。",
-                )
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs)) {
-                SectionHeaderText("当前应用的备份 · ${appBackups.size}")
-                Column {
-                    appBackups.forEachIndexed { index, entry ->
-                        BackupBrowseRow(entry, app.label, index == 0, index == appBackups.lastIndex) { onOpenBackup(entry) }
-                    }
-                }
-            }
-        }
-        AppDefaultScope(settings = state.settings, onOpenSettings = onOpenSettings)
         val task = state.currentTask.task
         if (task?.packageName == app.packageName && (state.busy || state.currentTask.steps.isNotEmpty())) {
             SectionCard("任务进度") {
@@ -426,7 +426,7 @@ internal fun AppDetailScreen(
 private fun AppDataSourcePanel(
     settings: UCloneSettings,
     dataState: AppDataState?,
-    hasMainReturnPoint: Boolean,
+    mainReturnPointTime: Long?,
     onSwitch: () -> Unit,
     onRestore: () -> Unit,
 ) {
@@ -447,28 +447,45 @@ private fun AppDataSourcePanel(
         AppDataState.Unknown, null -> "切换记录不足，恢复已标识来源的备份后才能继续安全切换。"
     }
     SectionCard("主系统的数据来源") {
-        StatusBadge(title, accent)
-        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        when (dataState) {
-            AppDataState.Main -> ToolRow(
-                title = "切换到分身态",
-                description = SwitchPolicyText.switchToCloneConfirmation(settings, hasMainReturnPoint).replace('\n', ' '),
-                actionLabel = "切换",
-                icon = Icons.Default.Sync,
-                onClick = onSwitch,
-                primary = true,
-                showDivider = false,
-            )
-            is AppDataState.Clone -> ToolRow(
-                title = "还原主系统态",
-                description = SwitchPolicyText.planSummary(settings),
-                actionLabel = "还原",
-                icon = Icons.Default.RestartAlt,
-                onClick = onRestore,
-                primary = true,
-                showDivider = false,
-            )
-            AppDataState.Unknown, null -> Unit
+        Column(
+            modifier = Modifier.padding(vertical = UCloneSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs),
+        ) {
+            StatusBadge(title, accent)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when (dataState) {
+                AppDataState.Main -> CompactActionButton(
+                    text = "切换到分身态",
+                    onClick = onSwitch,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Default.Sync,
+                    primary = true,
+                )
+                is AppDataState.Clone -> {
+                    CompactActionButton(
+                        text = "还原主系统态",
+                        onClick = onRestore,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Default.RestartAlt,
+                        primary = true,
+                    )
+                    Text(
+                        SwitchPolicyText.planLabel(settings),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (SwitchPolicyText.restoreReview(settings).dangerous) {
+                            MaterialTheme.ucloneColors.dangerTone.content
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AppDataState.Unknown, null -> Unit
+            }
+            if (mainReturnPointTime != null) {
+                Text(
+                    "固定 MAIN 返回点 · ${Formatters.time(mainReturnPointTime)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

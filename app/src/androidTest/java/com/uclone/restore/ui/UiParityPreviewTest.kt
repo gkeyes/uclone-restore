@@ -66,7 +66,7 @@ class UiParityPreviewTest {
         capture("02-apps.png", composeRule.onNodeWithTag("app_catalog_search"), text("6 个 App"), text("酷安"))
 
         text("酷安").assertHasClickAction().performClick()
-        capture("03-app-detail.png", text("酷安"), text("CLONE 分数据"), text("安装状态"))
+        capture("03-app-detail.png", text("酷安"), text("CLONE 分数据"), text("当前应用的备份 · 2"))
     }
 
     @Test
