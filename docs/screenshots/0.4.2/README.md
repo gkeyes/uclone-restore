@@ -20,4 +20,4 @@ These are the native Compose screens on a Pixel 6 emulator (Android 15 / API 35)
 | 分身未启动 / Clone not started | [打开 / Open](12-home-not-started.png) |
 | 滚动时顶栏、底栏采样 / Scrolled top and bottom glass | [打开 / Open](13-apps-scrolled.png) |
 
-Capture: [Android CI #46362987146](https://github.com/gkeyes/uclone-restore/actions/runs/46362987146), commit [`52d6c00`](https://github.com/gkeyes/uclone-restore/commit/52d6c003ec4156b7fc363c9913f80630b5fc85a6), using [`UiParityPreviewTest`](../../../app/src/androidTest/java/com/uclone/restore/ui/UiParityPreviewTest.kt).
+Capture: [Android CI #46366195761](https://github.com/gkeyes/uclone-restore/actions/runs/46366195761), commit [`a4df975`](https://github.com/gkeyes/uclone-restore/commit/a4df9755ba4d3c4f052e487a154e071284c8dc67), using [`UiParityPreviewTest`](../../../app/src/androidTest/java/com/uclone/restore/ui/UiParityPreviewTest.kt).
