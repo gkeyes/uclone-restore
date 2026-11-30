@@ -2,11 +2,23 @@
 
 Android root tool for moving app data between the Xiaomi/HyperOS main user and clone user.
 
-Current release line: `0.2.0`
+Version `0.4.2` brings the prototype's screen structure to native Compose: a workbench with recent tasks, visible app search and filters, a categorized backup library, and task-history filters. The restore review shows the source and target before writing. See [DESIGN.md](DESIGN.md). It remains `CODE_READY_DEVICE_UNVERIFIED`; the stable `v0.2.0` release is unchanged.
 
-- Main app: `0.2.0`
-- Launcher module: `0.2.0`
-- Tested target: rooted Xiaomi/HyperOS multi-user environment, usually `user0` + `user10`
+- Main app: `0.4.2` (version code 31)
+- Launcher module and CrossUser Probe: unchanged at `0.4.0`
+- Target: rooted Xiaomi/HyperOS multi-user environment, usually `user0` + `user10`
+
+## 0.4.2 Screenshots
+
+Native Compose screens captured on an Android emulator with fixture data. No restore was run, and these captures do not certify HyperOS device behavior. Select an image for the original.
+
+| Workbench | Apps | Data |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/0.4.2/01-home.png"><img src="docs/screenshots/0.4.2/01-home.png" width="230" alt="Workbench with both Android users and favorite apps"></a> | <a href="docs/screenshots/0.4.2/02-apps.png"><img src="docs/screenshots/0.4.2/02-apps.png" width="230" alt="App search, installation states, and filters"></a> | <a href="docs/screenshots/0.4.2/05-data-list.png"><img src="docs/screenshots/0.4.2/05-data-list.png" width="230" alt="Backup library grouped by purpose"></a> |
+| **Restore review** | **History** | **Reduced transparency** |
+| <a href="docs/screenshots/0.4.2/07-restore-review.png"><img src="docs/screenshots/0.4.2/07-restore-review.png" width="230" alt="Backup source and destination user before writing"></a> | <a href="docs/screenshots/0.4.2/08-history.png"><img src="docs/screenshots/0.4.2/08-history.png" width="230" alt="Task history with results and warning filters"></a> | <a href="docs/screenshots/0.4.2/11-dark-solid.png"><img src="docs/screenshots/0.4.2/11-dark-solid.png" width="230" alt="Dark theme and opaque navigation"></a> |
+
+[More screenshots and capture notes](docs/screenshots/0.4.2/README.md)
 
 ## What It Does
 

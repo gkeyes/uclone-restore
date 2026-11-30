@@ -1,4 +1,4 @@
-# UClone Restore 0.4.0 / 分身登录态恢复器
+# UClone Restore 0.4.2 / 分身登录态恢复器
 
 UClone Restore 是一个面向 Android Root / HyperOS 多用户环境的本地数据恢复工具。它的核心目标是：在主系统 `user0` 中运行，通过 root 读取或写入分身系统 `user10` 的 App 数据，让同一台设备上的主系统和分身系统可以按需切换、恢复、推送 App 状态。
 
@@ -6,12 +6,26 @@ English documentation: [README.en.md](README.en.md)
 
 ## 当前版本
 
-- 主 App：`0.4.0`（`versionCode 29`）
+- 主 App：`0.4.2`（`versionCode 31`）
 - 桌面长按模块：`0.4.0`（`versionCode 11`）
 - CrossUser Probe：`0.4.0`（`versionCode 2`）
 - 主要测试环境：小米 / HyperOS，多用户为 `user0` + `user10`，Root 为 KernelSU / KernelSU Next 一类方案
 
-0.4.0 界面按统一设计系统 v2 重做（底部确认面板、可收合大标题、弹簧动效与触感反馈、完整深色模式），Release 构建启用 R8 精简（主 App 约 4 MB）。同时包含默认关闭的 CrossUser Runtime 预览：user0 Host-owned 公共 VirtualDisplay + 窄化 RootService Bridge，只允许显示和操作测试包 `com.gkeyes.uclone.crossuserprobe`。真实 App、桌面模块协议、旧备份/恢复语义、system_server Hook 和编码镜像均未接入。设备能力不满足时会显示稳定错误码并停止，不会改用数据复制或切换当前用户冒充成功。
+0.4.2 把交互草案落实到原生 Compose：工作台可直达最近任务与备份分类，应用搜索和筛选常显，数据页先展示备份，历史可按结果筛选。确认恢复前会显示哪份备份写入哪个用户。保留原生折射底栏、可拖动选中透镜、浅深主题与降低透明度，也保留 Root 执行、快捷协议、工作区格式及最低 Android 版本；详见 [设计说明](DESIGN.md)。这版为 `CODE_READY_DEVICE_UNVERIFIED`，CI 构建不等于 HyperOS 真机验收。Release 继续启用 R8。
+
+0.4 仍包含默认关闭的 CrossUser Runtime 预览：user0 Host-owned 公共 VirtualDisplay + 窄化 RootService Bridge，只允许显示和操作测试包 `com.gkeyes.uclone.crossuserprobe`。真实 App、桌面模块协议、旧备份/恢复语义、system_server Hook 和编码镜像均未接入。设备能力不满足时会显示稳定错误码并停止，不会改用数据复制或切换当前用户冒充成功。
+
+## 0.4.2 界面截图
+
+以下为 Android 模拟器上的原生 Compose 界面，使用测试样例数据；不代表已在 HyperOS 真机运行恢复任务。点击图片可看原图。
+
+| 工作台 | 应用 | 数据 |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/0.4.2/01-home.png"><img src="docs/screenshots/0.4.2/01-home.png" width="230" alt="工作台：主系统与分身状态、收藏应用"></a> | <a href="docs/screenshots/0.4.2/02-apps.png"><img src="docs/screenshots/0.4.2/02-apps.png" width="230" alt="应用列表：搜索、安装状态和筛选"></a> | <a href="docs/screenshots/0.4.2/05-data-list.png"><img src="docs/screenshots/0.4.2/05-data-list.png" width="230" alt="数据页：按用途分类的备份列表"></a> |
+| **恢复确认** | **历史** | **降低透明度** |
+| <a href="docs/screenshots/0.4.2/07-restore-review.png"><img src="docs/screenshots/0.4.2/07-restore-review.png" width="230" alt="恢复前报告来源备份与将覆盖的用户"></a> | <a href="docs/screenshots/0.4.2/08-history.png"><img src="docs/screenshots/0.4.2/08-history.png" width="230" alt="历史：按结果筛选并区分警告与成功"></a> | <a href="docs/screenshots/0.4.2/11-dark-solid.png"><img src="docs/screenshots/0.4.2/11-dark-solid.png" width="230" alt="深色数据页和实色底栏"></a> |
+
+[其它截图与采集说明](docs/screenshots/0.4.2/README.md)
 
 ## 它能做什么
 
@@ -54,16 +68,16 @@ English documentation: [README.en.md](README.en.md)
 
 ## 安装
 
-0.4.0 的 GitHub Actions 提供三个固定签名 APK：
+[Android CI](https://github.com/gkeyes/uclone-restore/actions/workflows/android-ci.yml) 提供与提交对应的固定签名 APK：
 
-- `uclone-restore-0.4.0-<commit>-release.apk`：主 App。
+- `uclone-restore-0.4.2-<commit>-release.apk`：主 App 界面预览。
 - `uclone-launcher-module-0.4.0-<commit>-release.apk`：桌面长按 LSPosed 模块。
 - `uclone-crossuser-probe-0.4.0-<commit>-release.apk`：隔离测试 App。
 
 安装命令示例：
 
 ```bash
-adb install -r uclone-restore-0.4.0-<commit>-release.apk
+adb install -r uclone-restore-0.4.2-<commit>-release.apk
 adb install -r uclone-launcher-module-0.4.0-<commit>-release.apk
 ```
 
@@ -342,10 +356,7 @@ App 页用于选择目标应用：
 
 ## 发布和构建
 
-GitHub Actions 会在每次 push 到 `main` 后构建：
-
-- 主 App release APK。
-- 桌面模块 release APK。
+GitHub Actions 在 `main`、`0.3`、`0.4` 推送或相应 PR 时构建。独立重构分支可手动运行 `Android CI`；构建包含主 App、桌面模块和 CrossUser Probe。
 
 Release 签名使用仓库 secrets：
 
@@ -354,7 +365,7 @@ Release 签名使用仓库 secrets：
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-本地调试构建示例：
+本地使用 JDK 21、Gradle `9.9.2`、Android SDK `platforms;android-37.1` 与 `build-tools;37.0.0`；运行时仍是 `minSdk 29` / `targetSdk 36`。调试构建示例：
 
 ```bash
 gradle --no-daemon :app:assembleDebug

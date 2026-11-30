@@ -28,6 +28,18 @@ class NavigationContractTest {
     }
 
     @Test
+    fun nestedBackNavigationUsesTheActualEntryPoint() {
+        assertEquals(
+            Destination.HOME,
+            navigationBackTarget(Destination.DIAGNOSTICS, Destination.HOME, diagnosticsOrigin = Destination.HOME),
+        )
+        assertEquals(
+            Destination.DETAIL,
+            navigationBackTarget(Destination.DATA_DETAIL, Destination.APPS, dataDetailOrigin = Destination.DETAIL),
+        )
+    }
+
+    @Test
     fun nestedBackNavigationReturnsToTheExpectedOwner() {
         assertEquals(
             Destination.SETTINGS,

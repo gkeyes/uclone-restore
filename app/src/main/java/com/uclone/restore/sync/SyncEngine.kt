@@ -616,11 +616,15 @@ class SyncEngine(
         } else {
             failRemaining(steps, steps.indexOfFirst { it.status == StepStatus.RUNNING }.coerceAtLeast(1))
         }
-        val message = when (status) {
-            TaskStatus.SUCCESS,
-            TaskStatus.SUCCESS_WITH_WARNINGS,
-            -> TaskResultMessages.successMessage(liveLog) + if (result.outputTruncated) "；运行输出过长，完整内容请查看任务日志" else ""
-            else -> TaskOutcome.failureMessage(status, liveLog) ?: taskFailureMessage(result)
+        val message = if (type == TaskType.RESTORE_SWITCH_MAIN_STATE) {
+            TaskOutcome.restoreMainMessage(status, liveLog, settings, result.outputTruncated) { taskFailureMessage(result) }
+        } else {
+            when (status) {
+                TaskStatus.SUCCESS,
+                TaskStatus.SUCCESS_WITH_WARNINGS,
+                -> TaskResultMessages.successMessage(liveLog) + if (result.outputTruncated) "；运行输出过长，完整内容请查看任务日志" else ""
+                else -> TaskOutcome.failureMessage(status, liveLog) ?: taskFailureMessage(result)
+            }
         }
         val metrics = TaskMetricsParser.parse(
             output = result.stdout + "\n" + result.stderr,

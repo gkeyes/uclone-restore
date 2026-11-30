@@ -49,7 +49,7 @@ Do not compile, commit, push, install, restart Launcher/device, publish, delete 
 
 ## Completion criteria
 
-- GitHub Actions passes the Linux/JDK 17/Gradle 8.13/Android 36 gate.
+- GitHub Actions passes the Linux/JDK 21/Gradle 9.9.2/Android compile SDK 37.1 gate. The runtime minSdk and targetSdk are separately defined in the build files.
 - Changed shell behavior is exercised, not only checked as source text.
 - Device-mutating behavior has a documented device test result or is explicitly marked unverified.
 - Notifications, history, request ID, final marker, filesystem state, and user-visible result agree.

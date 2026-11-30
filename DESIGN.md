@@ -1,135 +1,36 @@
-# UClone Restore Design System (v2)
+# UClone Restore · Toolbox-inspired UI, 0.4.1
 
-UClone Restore and the UClone launcher module follow the shared cross-app design system v2
-(`DESIGN_SYSTEM.md` in the multi-app workspace). The values below are hard requirements; code
-implements them in:
+The main App remains native Compose/Material 3. The Launcher module keeps its own v2 Android Views theme. This refresh is based on `0.4` (`f0fdb4bb7696cd867f0f75b6d6ea2892a0e1d0cd`). It does not change the Root scripts, restore plans, desktop request protocol, or workspace formats.
 
-| Module | Tokens | Components / motion |
+## 1. Main App tokens
+
+| Role | Light | Dark |
 |---|---|---|
-| `app` (Compose + Material 3) | `ui/Theme.kt` (`UCloneSpacing`, `UCloneRadius`, `UCloneAlpha`, colors, type) | `ui/DesignSystem.kt` (`UCloneMotion`, haptics, press feedback, stagger, collapsing title, `AnimatedCount`, `EmptyState`, `SheetHost` + `UCloneAlertSheet`, `ToneChip`), `ui/Components.kt`, `ui/GlassComponents.kt` |
-| `launcher-module` (Android Views) | `settings/ModuleTheme.kt` (`ModulePalette`, `ModuleDimens`, `ModuleType`, `ModuleMotion`, `ModuleHaptics`) | builders in `settings/ModuleSettingsActivity.kt` |
+| Page | `#F2F2F7` | `#000000` |
+| Grouped card | `#FFFFFF` | `#1C1C1E` |
+| Raised sheet | `#FCFCFF` | `#242428` |
+| Primary action | `#0064D2` with white label | `#0A84FF` with dark label |
+| Secondary label | `#606069` | `#B0B0BA` |
+| Sheet scrim | 19% black | 42% black |
 
-The product character is unchanged: a calm, explicit utility for a risky root workflow. State is
-always shown in text; color only supports it.
+A 4dp spacing grid: 4/8/12/16/24/32dp, 16dp page gutter, at least 48dp touch targets. Grouped cards use 26dp corners, controls 12dp and buttons a capsule. Use 34sp bold for the expanded title, 17sp semi-bold for the collapsed title, 22sp for a detail title, 17sp for body, and 15sp for secondary description. Numeric text uses tabular figures. Semantic colors accompany text, not replace it.
 
-## 1. Tokens
+Appearance choices (system/light/dark and reduce transparency) are saved independently of task settings. They never refresh or modify the workspace, and apply without pressing the save button for operation settings.
 
-### Spacing (4dp grid)
+## 2. Floating controls and materials
 
-| Token | dp | Usage |
-|---|---|---|
-| xxs | 4 | icon/text micro gap |
-| xs | 8 | row internal gap |
-| sm | 12 | gap between cards, elements inside a group |
-| md | 16 | page gutter, card padding |
-| lg | 24 | section gap, sheet padding |
-| xl | 32 | large separation |
+- **Content and chrome:** Body, lists and history use solid grouped surfaces. The compact navigation records the scrolling content as a separate layer and draws chrome above it. Apply vibrancy, light blur, edge refraction and rim highlights only to floating chrome. A stable reading layer behind the navigation content keeps icons and text readable over moving labels. The selected 56dp lens can be tapped or dragged between five tabs inside the 64dp capsule.
+- **Compatibility:** Build with JDK 21, Gradle 9.9.2, AGP 9.5.2 built-in Kotlin, Kotlin Compose/Parcelize compiler plugins 2.4.21, Compose BOM 2026.11.01 and compile SDK 37.1. Use Toolbox's Backdrop 2.0.1 and Shapes 1.2.1 without importing its entire `core-ui`. Keep min SDK 29, target SDK 36, and Java 17 bytecode. On API 29–32, without GPU support, or with reduce transparency enabled, display the same navigation geometry with a solid surface. Keep the 600 / 840 dp boundaries for side navigation.
+- **Confirmation:** The native sheet is inset 12dp with 34dp corners. It keeps an opaque reading surface and never captures another window for decoration. Safe-area and keyboard insets apply outside the sheet surface; long bodies scroll without hijacking the header drag. Scrim/back/dismiss behavior and destructive text semantics stay intact. Font scale determines whether pairs of actions stack. UI animations never block task submission or completion.
 
-List rows are at least 56dp tall; every touch target is at least 48dp.
+References: [ToolBox theme](https://github.com/gkeyes/ToolBox-Android/blob/91a1c72ef3a3b2b50992f6fcd017a17b9a95c64b/core-ui/src/main/java/io/toolbox/core/ui/theme/ToolBoxTheme.kt), [optical roles](https://github.com/gkeyes/ToolBox-Android/blob/91a1c72ef3a3b2b50992f6fcd017a17b9a95c64b/core-ui/src/main/java/io/toolbox/core/ui/component/ToolBoxGlass.kt), [drag lens](https://github.com/gkeyes/ToolBox-Android/blob/91a1c72ef3a3b2b50992f6fcd017a17b9a95c64b/core-ui/src/main/java/io/toolbox/core/ui/liquid/LiquidBottomTabs.kt), and [Backdrop (Apache-2.0)](https://github.com/Kyant0/AndroidLiquidGlass).
 
-### Radii
+## 3. Operation language
 
-| Token | dp | Usage |
-|---|---|---|
-| card | 24 | grouped cards, tool panels |
-| row / button | 16 | rows, primary/secondary buttons |
-| control | 14 | text fields, segmented controls |
-| small | 10 | row icon backgrounds, small chips |
-| chip | full | status chips |
-| sheet | 28 | top corners of bottom sheets |
+- Keep Root, availability of App data, and installed-user state separate. Diagnostics is an explicit entry and not a hidden tap on a decorative user diagram. The available shortcut depends on the authoritative `MAIN` / `CLONE` / `UNKNOWN` result, never an optimistic read of the page.
+- Before writing App data, state the source, actual target, task checkpoint, and failure boundary. In a sync return, first show the clone-side write, then the fixed MAIN restore. No-sync plans do not write the clone App data; the UI makes no new promises about process control in the old 0.4 runtime.
+- Do not equate “rolled back” with “all sides reverted”. A recorded clone-side sync can survive a successful main-side rollback. Old records without evidence of the clone outcome ask the user to inspect the run; the current preference is not evidence of a past plan. Progress and final messages use the original task/reporting channel; file completion and permission warnings remain distinct.
 
-### Type (all numbers use tabular figures, `tnum`)
+## 4. Acceptance boundary
 
-| Role | Spec | Compose style |
-|---|---|---|
-| largeTitle | 30 / Bold → collapses to 17 / SemiBold | `headlineMedium`, `CollapsedTitleStyle` |
-| title | 20 / SemiBold | `titleLarge` |
-| headline (card title) | 17 / SemiBold | `titleMedium` |
-| body | 16 / Regular | `bodyLarge` |
-| subhead (secondary description) | 14 / Regular | `bodyMedium` |
-| sectionHeader | 13 / Medium, secondary color, above the card, aligned with card text (gutter + 16) | `labelMedium` |
-| caption | 12 / Regular | `bodySmall` |
-
-Text alpha on `onSurface`: primary 0.92, secondary 0.62, tertiary 0.42, disabled 0.38.
-
-### Color
-
-- Accent: Android 12+ dynamic primary; otherwise `#3478F6` (light) / `#5A93FF` (dark).
-- Surfaces:
-
-| | light | dark |
-|---|---|---|
-| page | `#F5F6F8` | `#000000` |
-| card | `#FFFFFF` | `#16171A` |
-| raised (sheet, pressed card) | `#FFFFFF` | `#212226` |
-| hairline | black 8% | white 10% |
-| scrim | black 32% | black 50% |
-
-- Semantic tones (container / content):
-
-| Tone | light | dark |
-|---|---|---|
-| success | `#E6F4EA` / `#1B6B34` | `#17351F` / `#8FD9A8` |
-| warning | `#FDF1DC` / `#8A5300` | `#3A2B10` / `#F5C36B` |
-| danger | `#FCE8E8` / `#B3261E` | `#3B1A1A` / `#F4A7A3` |
-| info | `#E5EEFD` / `#1A57C9` | `#172947` / `#A9C5FA` |
-| neutral | `#EEF0F3` / `#4A4F57` | `#26282D` / `#C4C8CF` |
-
-- No heavy shadows. Cards have no shadow; sheets use the raised tone plus a top hairline.
-- The floating tab bar keeps the existing optical glass (it samples the content behind it); its
-  selection lens moves on the spatial spring.
-
-### Motion
-
-| Token | Compose | View equivalent |
-|---|---|---|
-| spatial | spring(0.86, 380) | PathInterpolator(0.2,0,0,1) 360ms |
-| effects | spring(1.0, 600) | 200ms |
-| pressIn | 0.965 (full-width rows 0.985), spring(1.0, 1500) | 100ms |
-| pressRelease | spring(0.62, 420) | overshoot 380ms |
-| page | shared X axis, 30dp + fade, spring(1.0, 380); reversed on back | same |
-| sheet enter | from bottom spring(0.9, 380); scrim fade 220ms | — |
-| sheet / dialog exit | 220ms PathInterpolator(0.3,0,1,1) down + fade | — |
-| stagger | first 8 blocks, 26ms apart, +16dp rise + fade; once per screen per process | same |
-| value change | digits roll up when increasing, down when decreasing | same |
-| expand / collapse | expandVertically + fade; chevron rotates 180° | height animation |
-
-With the system animator scale at 0 every animation snaps to its end state; no logic waits for an
-animation to finish (sheets keep their content composed only for display during the exit).
-
-### Haptics
-
-Switches: toggleOn / toggleOff. Tabs, filters, segments: segmentTick. Primary and destructive
-confirmations: confirm. Cancel in a confirmation sheet: reject. Older APIs fall back to
-CLOCK_TICK / CONFIRM / LONG_PRESS.
-
-## 2. Components
-
-1. **Screen scaffold** — edge-to-edge. Top-level screens show a large title (`TopLevelHeader`) that
-   scrolls away; the shell then fades in a 17sp compact title bar with a hairline. Secondary
-   screens (App detail, backup detail, diagnostics) show their large title in content and the
-   floating back bar fades in the 17sp title on scroll. The module collapses its 30sp header into a
-   17sp compact bar.
-2. **SectionHeader + GroupCard** — section header outside, above the card. No full-width dividers
-   inside cards; only inset hairlines that start at the row text.
-3. **Row** — 36dp tinted icon (radius 10) + title/subtitle + trailing value/chevron/switch. The
-   whole row is pressable.
-4. **StatusChip / Banner** — semantic tone; tone changes cross-fade, labels fade through.
-5. **Buttons** — primary (filled accent, 52dp in sheets, radius 16), secondary (accent 12% tonal),
-   destructive (danger tone), text. All have press feedback; primary and destructive confirm with
-   haptics.
-6. **EmptyState** — 64dp tonal circle icon + headline + one subhead line + optional action.
-7. **BottomSheet** — every confirmation, picker and form uses `UCloneAlertSheet` inside
-   `SheetHost`: top corners 28dp, 36×4dp handle, drag-down / scrim tap / predictive back dismiss,
-   spring entrance, 220ms accelerating exit.
-8. **SearchField** — radius 14, raised neutral fill, 1.5dp accent outline fades in on focus.
-9. **Segmented / Tabs** — the selected indicator slides on the spatial curve.
-
-## 3. Rules kept from v1
-
-- Labels stay practical; no marketing copy. Long package names and paths ellipsize in rows and
-  scroll horizontally in dedicated path text.
-- Destructive or data-overwriting actions always go through a confirmation sheet whose text states
-  the source and target user.
-- Do not animate root operations or logs themselves; motion only responds to user actions and state
-  changes.
+The fixed-signed CI run validates build, lint, unit tests and minified Compose contracts. Real HyperOS glass, frame time, system gesture navigation, large fonts, TalkBack, and Root behavior are not accepted solely from Chromium, emulator, or static code. Until tested on the exact artifact, the preview remains `CODE_READY_DEVICE_UNVERIFIED`.

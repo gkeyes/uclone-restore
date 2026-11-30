@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +59,12 @@ fun SettingsScreen(
     viewModel: UCloneViewModel,
     modifier: Modifier,
     openDiagnostics: () -> Unit,
-    onOpenHistory: () -> Unit,
+    appearance: UCloneAppearance = UCloneAppearance(),
+    onAppearanceChange: (UCloneAppearance) -> Unit = {},
 ) {
     val context = LocalContext.current
     var draft by remember(state.settings) { mutableStateOf(state.settings) }
+    var chooseTheme by remember { mutableStateOf(false) }
     var confirmClearLogs by remember { mutableStateOf(false) }
     var resetConfirmStage by remember { mutableStateOf(0) }
     var confirmOwnershipRepair by remember { mutableStateOf(false) }
@@ -78,12 +84,7 @@ fun SettingsScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
     ) {
-        TopLevelHeader(
-            title = "设置",
-            description = "切换策略、用户、工作区与维护",
-            taskActive = state.currentTask.task != null,
-            onOpenHistory = onOpenHistory,
-        )
+        ScreenLargeTitle("设置", "外观、切换策略与默认数据范围。")
         if (hasUnsavedChanges) {
             SettingsSaveBanner(
                 onSave = {
@@ -92,7 +93,30 @@ fun SettingsScreen(
                 },
             )
         }
+        SectionCard("外观") {
+            PolicySettingRow(
+                title = "主题",
+                value = appearance.mode.label,
+                description = "浅色、深色或跟随系统；即时应用。",
+                onClick = { chooseTheme = true },
+            )
+            HorizontalDivider(color = MaterialTheme.ucloneColors.separator)
+            ToggleRow(
+                label = "降低透明度",
+                checked = appearance.reduceTransparency,
+                description = "浮动控件改用实色，保留轮廓和选中状态。",
+            ) { onAppearanceChange(appearance.copy(reduceTransparency = it)) }
+        }
         SwitchStrategySection(draft) { switchPolicyDialog = it }
+        SectionCard("默认数据范围") {
+            ToggleRow("CE 数据", draft.includeCe) { draft = draft.copy(includeCe = it) }
+            ToggleRow("DE 数据", draft.includeDe) { draft = draft.copy(includeDe = it) }
+            ToggleRow("Android/data", draft.includeExternal) { draft = draft.copy(includeExternal = it) }
+            ToggleRow("Android/media", draft.includeMedia) { draft = draft.copy(includeMedia = it) }
+            ToggleRow("OBB", draft.includeObb) { draft = draft.copy(includeObb = it) }
+            ToggleRow("权限 / AppOps", draft.includePermissions) { draft = draft.copy(includePermissions = it) }
+            ToggleRow("排除 cache/code_cache", draft.excludeCache) { draft = draft.copy(excludeCache = it) }
+        }
         SectionCard("诊断与维护") {
             ToolRow(
                 title = "诊断与维护",
@@ -178,15 +202,6 @@ fun SettingsScreen(
                 showDivider = false,
             )
         }
-        SectionCard("默认数据范围") {
-            ToggleRow("CE 数据", draft.includeCe) { draft = draft.copy(includeCe = it) }
-            ToggleRow("DE 数据", draft.includeDe) { draft = draft.copy(includeDe = it) }
-            ToggleRow("external", draft.includeExternal) { draft = draft.copy(includeExternal = it) }
-            ToggleRow("media", draft.includeMedia) { draft = draft.copy(includeMedia = it) }
-            ToggleRow("obb", draft.includeObb) { draft = draft.copy(includeObb = it) }
-            ToggleRow("权限/AppOps", draft.includePermissions) { draft = draft.copy(includePermissions = it) }
-            ToggleRow("排除 cache/code_cache", draft.excludeCache) { draft = draft.copy(excludeCache = it) }
-        }
         val ownership = state.workspaceOwnership
         SectionCard("备份容量归属") {
             ToolRow(
@@ -239,6 +254,35 @@ fun SettingsScreen(
                 showDivider = false,
             )
         }
+    }
+    VisibleSheetHost(chooseTheme) {
+        UCloneAlertSheet(
+            onDismissRequest = { chooseTheme = false },
+            title = { Text("选择主题") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    UCloneThemeMode.entries.forEach { mode ->
+                        val selected = appearance.mode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = UCloneSpacing.touchTarget)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onAppearanceChange(appearance.copy(mode = mode)) },
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { DialogActionButton("完成", onClick = { chooseTheme = false }, primary = true) },
+        )
     }
     VisibleSheetHost(confirmOwnershipRepair) {
         val ownership = state.workspaceOwnership
@@ -445,25 +489,35 @@ private fun SwitchStrategySection(
     draft: UCloneSettings,
     onSelectPolicy: (SwitchPolicyDialog) -> Unit,
 ) {
+    val review = SwitchPolicyText.restoreReview(draft)
     SectionCard("切换策略") {
         PolicySettingRow(
             title = "MAIN 返回点",
             value = SwitchPolicyText.mainReturnLabel(draft.mainReturnPointPolicy),
-            description = SwitchPolicyText.mainReturnDescription(draft.mainReturnPointPolicy),
+            description = when (draft.mainReturnPointPolicy) {
+                MainReturnPointPolicy.FIXED -> "首次切换时建立，之后可手动更新。"
+                MainReturnPointPolicy.REFRESH_ON_MAIN_EXIT -> "仅在 MAIN 状态已确认时自动更新。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.MAIN_RETURN) },
         )
         HorizontalDivider(color = MaterialTheme.ucloneColors.separator.copy(alpha = 0.42f))
         PolicySettingRow(
             title = "返回 MAIN 时的分数据",
             value = SwitchPolicyText.cloneSessionLabel(draft.cloneSessionPolicy),
-            description = SwitchPolicyText.cloneSessionDescription(draft.cloneSessionPolicy, draft.cloneUserId),
+            description = when (draft.cloneSessionPolicy) {
+                CloneSessionPolicy.SYNC_TO_CLONE_USER -> "先同步到 user${draft.cloneUserId}，再还原。"
+                CloneSessionPolicy.DISCARD_ON_MAIN_RETURN -> "不读写 user${draft.cloneUserId} 的 App 数据。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.CLONE_SESSION) },
         )
         HorizontalDivider(color = MaterialTheme.ucloneColors.separator.copy(alpha = 0.42f))
         PolicySettingRow(
             title = "失败保护",
             value = SwitchPolicyText.safetyLabel(draft.switchSafetyMode),
-            description = SwitchPolicyText.safetyDescription(draft.switchSafetyMode),
+            description = when (draft.switchSafetyMode) {
+                SwitchSafetyMode.SAFE -> "临时检查点只保护主系统。"
+                SwitchSafetyMode.DANGEROUS_FAST -> "无检查点；主系统写入失败需人工处理。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.SAFETY) },
         )
         Column(
@@ -473,9 +527,9 @@ private fun SwitchStrategySection(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                "当前方案 · ${SwitchPolicyText.planLabel(draft)}",
+                "返回 MAIN · ${SwitchPolicyText.planLabel(draft)} · ${review.copyCount}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (draft.switchSafetyMode == SwitchSafetyMode.DANGEROUS_FAST) {
+                color = if (review.dangerous) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.primary
@@ -483,12 +537,7 @@ private fun SwitchStrategySection(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                SwitchPolicyText.planSummary(draft),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "切换到 CLONE 始终读取 user${draft.cloneUserId} 当前数据，不使用长期 CLONE 备份。",
+                "切到 CLONE：读取 user${draft.cloneUserId} 当前数据。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
