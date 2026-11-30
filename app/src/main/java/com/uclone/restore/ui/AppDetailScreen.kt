@@ -142,7 +142,7 @@ internal fun AppDetailScreen(
         SectionCard("备份工具") {
             ToolRow(
                 title = "备份主系统",
-                description = "读取当前 user${state.settings.mainUserId} 数据，生成一份独立命名备份。",
+                description = "采集自 user${state.settings.mainUserId} · 独立备份",
                 actionLabel = "备份",
                 icon = Icons.Default.CloudDownload,
                 onClick = { backupDialog = BackupDialogKind.MAIN },
@@ -151,7 +151,7 @@ internal fun AppDetailScreen(
             )
             ToolRow(
                 title = "备份分系统",
-                description = "读取当前 user${state.settings.cloneUserId} 数据，生成一份独立命名备份。",
+                description = "采集自 user${state.settings.cloneUserId} · 独立备份",
                 actionLabel = "备份",
                 icon = Icons.Default.CloudDownload,
                 onClick = { backupDialog = BackupDialogKind.CLONE },
@@ -599,7 +599,6 @@ private fun RestorePickerDialog(
         BackupRestoreReview(
             entry = BackupBrowserEntry(selection.packageName, selection.ref, indexed = selection),
             target = settings.userName(target),
-            path = selection.path,
             onDismiss = onDismiss,
             onConfirm = { onConfirm(selection, target) },
         )

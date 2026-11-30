@@ -489,25 +489,35 @@ private fun SwitchStrategySection(
     draft: UCloneSettings,
     onSelectPolicy: (SwitchPolicyDialog) -> Unit,
 ) {
+    val review = SwitchPolicyText.restoreReview(draft)
     SectionCard("切换策略") {
         PolicySettingRow(
             title = "MAIN 返回点",
             value = SwitchPolicyText.mainReturnLabel(draft.mainReturnPointPolicy),
-            description = SwitchPolicyText.mainReturnDescription(draft.mainReturnPointPolicy),
+            description = when (draft.mainReturnPointPolicy) {
+                MainReturnPointPolicy.FIXED -> "首次切换时建立，之后可手动更新。"
+                MainReturnPointPolicy.REFRESH_ON_MAIN_EXIT -> "仅在 MAIN 状态已确认时自动更新。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.MAIN_RETURN) },
         )
         HorizontalDivider(color = MaterialTheme.ucloneColors.separator.copy(alpha = 0.42f))
         PolicySettingRow(
             title = "返回 MAIN 时的分数据",
             value = SwitchPolicyText.cloneSessionLabel(draft.cloneSessionPolicy),
-            description = SwitchPolicyText.cloneSessionDescription(draft.cloneSessionPolicy, draft.cloneUserId),
+            description = when (draft.cloneSessionPolicy) {
+                CloneSessionPolicy.SYNC_TO_CLONE_USER -> "先同步到 user${draft.cloneUserId}，再还原。"
+                CloneSessionPolicy.DISCARD_ON_MAIN_RETURN -> "不读写 user${draft.cloneUserId} 的 App 数据。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.CLONE_SESSION) },
         )
         HorizontalDivider(color = MaterialTheme.ucloneColors.separator.copy(alpha = 0.42f))
         PolicySettingRow(
             title = "失败保护",
             value = SwitchPolicyText.safetyLabel(draft.switchSafetyMode),
-            description = SwitchPolicyText.safetyDescription(draft.switchSafetyMode),
+            description = when (draft.switchSafetyMode) {
+                SwitchSafetyMode.SAFE -> "临时检查点只保护主系统。"
+                SwitchSafetyMode.DANGEROUS_FAST -> "无检查点；主系统写入失败需人工处理。"
+            },
             onClick = { onSelectPolicy(SwitchPolicyDialog.SAFETY) },
         )
         Column(
@@ -517,9 +527,9 @@ private fun SwitchStrategySection(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                "当前方案 · ${SwitchPolicyText.planLabel(draft)}",
+                "返回 MAIN · ${SwitchPolicyText.planLabel(draft)} · ${review.copyCount}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (draft.switchSafetyMode == SwitchSafetyMode.DANGEROUS_FAST) {
+                color = if (review.dangerous) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.primary
@@ -527,12 +537,7 @@ private fun SwitchStrategySection(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                SwitchPolicyText.planSummary(draft),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "切换到 CLONE 始终读取 user${draft.cloneUserId} 当前数据，不使用长期 CLONE 备份。",
+                "切到 CLONE：读取 user${draft.cloneUserId} 当前数据。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

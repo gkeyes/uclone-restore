@@ -93,7 +93,11 @@ class UiParityPreviewTest {
         text("主系统 user0").assertHasClickAction().performClick().assertIsSelected()
         text("下一步").assertIsEnabled().performClick()
         text("确认恢复").assertHasClickAction().assertIsEnabled()
-        capture("07-restore-review.png", text("确认覆盖目标数据"), text("主系统 user0"), text("确认恢复"))
+        capture(
+            "07-restore-review.png",
+            text("确认覆盖目标数据"), text("主系统 user0"), text("确认恢复"),
+            text("影响"), text("保护"), text("失败"),
+        )
         text("取消").assertHasClickAction().performClick()
     }
 

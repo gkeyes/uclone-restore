@@ -800,9 +800,9 @@ private fun FavoriteOverflow(appLabel: String, onPush: () -> Unit, onOpen: () ->
 }
 
 private fun AppDataState.compactLabel(): String = when (this) {
-    AppDataState.Main -> "MAIN · 主数据"
-    is AppDataState.Clone -> "CLONE · 分数据"
-    AppDataState.Unknown -> "UNKNOWN · 待确认"
+    AppDataState.Main -> "主数据"
+    is AppDataState.Clone -> "分身数据"
+    AppDataState.Unknown -> "来源待确认"
 }
 
 @Composable

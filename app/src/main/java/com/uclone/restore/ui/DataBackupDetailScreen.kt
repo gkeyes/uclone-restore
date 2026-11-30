@@ -88,8 +88,6 @@ internal fun DataBackupDetailScreen(
             InfoRow("实际采集", indexed?.capturedFromUserId?.let { "user$it" } ?: "未记录")
             InfoRow("生成时间", entry.createdAt?.let { Formatters.time(it) } ?: "未记录")
             InfoRow("大小", entry.sizeKb?.let { Formatters.kilobytes(it) } ?: "未记录")
-            (indexed?.reason?.ifBlank { null } ?: entry.rollback?.reason?.ifBlank { null })?.let { InfoRow("说明", it) }
-            InfoRow("备份 ID", entry.ref.id)
         }
         SectionCard("恢复目标") {
             val quickTarget = when {
@@ -115,7 +113,7 @@ internal fun DataBackupDetailScreen(
             if (indexed != null) {
                 ToolRow(
                     title = "选择恢复目标",
-                    description = "下一步选择要覆盖的用户，不预选任何一侧。",
+                    description = "手动选择要覆盖的一侧。",
                     actionLabel = "选择",
                     icon = Icons.Default.RestartAlt,
                     primary = quickTarget == null,
@@ -126,7 +124,7 @@ internal fun DataBackupDetailScreen(
         }
         SectionCard("记录的数据范围") {
             Text(
-                "当前备份清单未提供分项范围，不把当前设置当作这份备份的记录。",
+                "这份备份未记录具体数据范围。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -153,6 +151,10 @@ internal fun DataBackupDetailScreen(
                     showDivider = false,
                 )
             }
+        }
+        SectionCard("技术详情") {
+            (indexed?.reason?.ifBlank { null } ?: entry.rollback?.reason?.ifBlank { null })?.let { InfoRow("说明", it) }
+            InfoRow("备份 ID", entry.ref.id)
             Text("保存位置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SingleLinePathText(path.orEmpty())
         }
@@ -194,7 +196,6 @@ internal fun DataBackupDetailScreen(
                     BackupRestoreReview(
                         entry = entry,
                         target = settings.userName(chosen),
-                        path = path.orEmpty(),
                         onDismiss = { action = null },
                         onConfirm = {
                             action = null
@@ -250,7 +251,6 @@ internal fun DataBackupDetailScreen(
 internal fun BackupRestoreReview(
     entry: BackupBrowserEntry,
     target: String,
-    path: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -260,21 +260,32 @@ internal fun BackupRestoreReview(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BackupWriteRoute(entry, target)
-                Text("只覆盖该侧的 App 数据，不做双向同步。覆盖前先建立本次专用回滚。")
-                Text("如果写入失败，以历史里的回滚结果为准。")
+                BackupReviewNote("影响", "只覆盖目标侧，不做双向同步。")
+                BackupReviewNote("保护", "写入前保存本次回滚点。")
+                BackupReviewNote("失败", "到历史查看回滚结果。")
                 if (entry.hasMainRollbackShortcut) {
-                    Text(when (entry.rollback?.stateKind) {
-                        PassiveBackupStateKind.MAIN -> "此备份标记为 MAIN。"
-                        PassiveBackupStateKind.CLONE -> "此备份标记为 CLONE。"
-                        null -> "此备份没有可靠的 MAIN / CLONE 标签，请核对来源。"
-                    })
+                    BackupReviewNote(
+                        "数据来源",
+                        when (entry.rollback?.stateKind) {
+                            PassiveBackupStateKind.MAIN -> "MAIN · 主数据"
+                            PassiveBackupStateKind.CLONE -> "CLONE · 分身数据"
+                            null -> "来源标签不可靠，请先核对。"
+                        },
+                    )
                 }
-                SingleLinePathText(path)
             }
         },
         confirmButton = { DialogActionButton("确认恢复", onClick = onConfirm, primary = true) },
         dismissButton = { DialogActionButton("取消", onClick = onDismiss) },
     )
+}
+
+@Composable
+private fun BackupReviewNote(label: String, body: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(body, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable

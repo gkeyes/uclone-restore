@@ -137,7 +137,7 @@ fun HistoryScreen(
             ),
             header = {
                 Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ScreenLargeTitle("历史", "查看任务阶段、结果和自动回滚。")
+                    ScreenLargeTitle("历史")
                     if (task != null && phase != null) HistoryCurrentTask(task, phase, taskLabel)
                     HistoryResultControls(filter, visibleRecords.size, onFilter = { filter = it })
                 }
@@ -149,13 +149,13 @@ fun HistoryScreen(
                         EmptyState(
                             icon = Icons.Default.History,
                             title = "暂无任务记录",
-                            message = "执行切换、推送、恢复或维护任务后，结果会显示在这里。",
+                            message = "执行任务后，可在这里查看结果。",
                         )
                     } else {
                         EmptyState(
                             icon = Icons.Default.History,
                             title = "这个筛选下没有记录",
-                            message = "切换到全部任务，可以查看其他结果。",
+                            message = "其他结果可能在全部记录中。",
                             actionLabel = "查看全部",
                             onAction = { filter = HistoryResultFilter.ALL },
                         )
@@ -175,16 +175,6 @@ fun HistoryScreen(
                     )
                 }
             }
-            item(key = "history_result_guide") {
-                SectionCard("结果说明", modifier = Modifier.padding(top = 12.dp)) {
-                    Text(
-                        "完成但有警告不代表文件恢复失败。回滚只说明标出的目标已恢复，已同步的分身数据可能保留。结果未确认时，请查看任务日志。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
-            }
         }
         TaskMilestoneLiveRegion(task, Modifier.align(Alignment.CenterEnd))
     }
@@ -196,7 +186,7 @@ private fun HistoryCurrentTask(task: TaskRecord, phase: String, appLabel: String
         TaskStatus.AUTO_ROLLING_BACK
     } else task.status
     val target = task.packageName.ifBlank { "系统任务" }
-    SectionCard(if (task.status == TaskStatus.ACCEPTED) "当前任务" else "正在执行") {
+    SectionCard("当前任务") {
         Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(task.type.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -282,6 +272,7 @@ internal fun HistoryTaskRow(
 ) {
     val largeText = useStackedLayoutForLargeText()
     val restoreResult = remember(task) { TaskOutcome.restoreHistoryResult(task) }
+    val needsReview = task.status.isTerminal && task.status != TaskStatus.SUCCESS
     val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onToggle,
@@ -387,6 +378,14 @@ internal fun HistoryTaskRow(
             restoreResult?.let {
                 RestoreSideSummary(it, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
             }
+            if (!expanded && needsReview) {
+                Text(
+                    if (task.logPath.isBlank()) "展开查看详情" else "展开查看详情和日志",
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically(motionSpec(UCloneMotion.spatial())) + fadeIn(motionSpec(UCloneMotion.effects())),
@@ -398,21 +397,27 @@ internal fun HistoryTaskRow(
                         Modifier.padding(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        InfoRow("开始", Formatters.time(task.startedAt))
-                        InfoRow("结束", Formatters.time(task.finishedAt))
+                        val details = restoreResult?.details ?: task.message
+                        if (details.isNotBlank()) {
+                            HistoryDetailLabel("结果详情")
+                            Text(details, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        HistoryDetailLabel("任务日志路径")
+                        if (task.logPath.isNotBlank()) {
+                            SingleLinePathText(task.logPath)
+                        } else {
+                            Text("未记录", style = MaterialTheme.typography.bodySmall)
+                        }
+                        InfoRow("请求 ID", task.requestId)
+                        task.finishedAt?.let { InfoRow("结束时间", Formatters.time(it)) }
                         if (task.metrics.copiedFiles > 0L || task.metrics.copiedBytes > 0L) {
-                            InfoRow("复制", "${task.metrics.copiedFiles} 个文件 · ${Formatters.bytes(task.metrics.copiedBytes)}")
+                            InfoRow("已复制", "${task.metrics.copiedFiles} 个文件 · ${Formatters.bytes(task.metrics.copiedBytes)}")
                         }
                         task.metrics.targetDowntimeMs?.let { InfoRow("目标 App 停机", formatDuration(it)) }
-                        val details = restoreResult?.details ?: task.message
-                        if (details.isNotBlank()) InfoRow("结果", details)
-                        InfoRow("请求 ID", task.requestId)
-                        Text("日志", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SingleLinePathText(task.logPath)
                         if (task.packageName.isNotBlank() && task.packageName != selectedPackage) {
                             ToolRow(
-                                title = "在 App 页面选择此目标",
-                                description = "将 ${task.packageName} 设为当前 App，不执行任何数据操作。",
+                                title = "在 App 页选择此目标",
+                                description = "只更改选择，不操作数据。",
                                 actionLabel = "选择",
                                 icon = Icons.Default.Apps,
                                 onClick = onSelectPackage,
@@ -431,6 +436,16 @@ internal fun HistoryTaskRow(
             }
         }
     }
+}
+
+@Composable
+private fun HistoryDetailLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -475,10 +490,11 @@ private fun TaskStatus.historyColor(): Color = when (this) {
     TaskStatus.INTERRUPTED,
     -> MaterialTheme.colorScheme.error
 
-    TaskStatus.SUCCESS_WITH_WARNINGS -> MaterialTheme.ucloneColors.warning
+    TaskStatus.SUCCESS_WITH_WARNINGS,
     TaskStatus.ROLLED_BACK,
-    TaskStatus.SUCCESS,
-    -> MaterialTheme.ucloneColors.success
+    -> MaterialTheme.ucloneColors.warning
+
+    TaskStatus.SUCCESS -> MaterialTheme.ucloneColors.success
 
     TaskStatus.ACCEPTED,
     TaskStatus.RUNNING,

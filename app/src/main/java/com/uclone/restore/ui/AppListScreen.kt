@@ -150,8 +150,6 @@ fun AppListScreen(
                 AppRow(
                     app = app,
                     favorite = app.packageName in state.settings.favoritePackages,
-                    mainUserId = state.settings.mainUserId,
-                    cloneUserId = state.settings.cloneUserId,
                     dataState = state.dataStateFor(app.packageName),
                     first = index == 0,
                     last = index == apps.lastIndex,
@@ -265,8 +263,6 @@ private fun AppFilterChips(selectedFilters: Set<AppListFilter>, onChange: (Set<A
 private fun AppRow(
     app: AppEntry,
     favorite: Boolean,
-    mainUserId: Int,
-    cloneUserId: Int,
     dataState: AppDataState,
     first: Boolean,
     last: Boolean,
@@ -318,12 +314,13 @@ private fun AppRow(
                         Text(app.packageName, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.installationLabel(mainUserId, cloneUserId), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(5.dp).background(stateColor, CircleShape))
-                                Text(dataState.listLabel(), style = MaterialTheme.typography.labelSmall, color = stateColor)
+                                Text(dataState.listLabel(), style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold, color = stateColor)
                             }
+                            Text(app.installationLabel(), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -346,16 +343,15 @@ private fun AppRow(
     }
 }
 
-private fun AppEntry.installationLabel(mainUserId: Int, cloneUserId: Int): String =
-    if (user0Installed && user10Installed) {
-        "双系统已安装 · user$mainUserId / user$cloneUserId"
-    } else {
-        "user$mainUserId ${if (user0Installed) "已安装" else "未安装"} · " +
-            "user$cloneUserId ${if (user10Installed) "已安装" else "未安装"}"
-    }
+private fun AppEntry.installationLabel(): String = when {
+    user0Installed && user10Installed -> "双系统已安装"
+    user0Installed -> "仅主系统安装"
+    user10Installed -> "仅分身安装"
+    else -> "两侧均未安装"
+}
 
 private fun AppDataState.listLabel(): String = when (this) {
-    AppDataState.Main -> "MAIN · 主数据"
-    is AppDataState.Clone -> "CLONE · 分数据"
-    AppDataState.Unknown -> "UNKNOWN · 待确认"
+    AppDataState.Main -> "主数据"
+    is AppDataState.Clone -> "分身数据"
+    AppDataState.Unknown -> "来源待确认"
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -51,24 +52,7 @@ internal fun RestoreReviewSheet(
                         Text(packageName, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text(
-                    "${SwitchPolicyText.planLabel(settings)} · ${review.copyCount}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (review.dangerous) MaterialTheme.ucloneColors.dangerTone.content else MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text("按顺序覆盖所选 App 数据；不会切换当前 Android 用户。")
-                review.preparation?.let { Text(it) }
-                review.paths.forEachIndexed { index, path -> RestorePathCard(index + 1, path) }
-                ReviewNote("主系统保护", review.mainProtection)
-                ReviewNote("分身侧影响", review.cloneProtection)
-                ReviewNote("失败后与保留范围", review.failure)
-                if (highRisk) {
-                    Text(
-                        "该 App 可能使用 Keystore 或服务端风控，请确认风险。",
-                        color = MaterialTheme.ucloneColors.warning,
-                    )
-                }
+                RestoreReviewDetails(settings, review, highRisk)
             }
         },
         // The host scrolls the body, keeping these actions visible at narrow widths and large fonts.
@@ -95,6 +79,53 @@ internal fun RestoreReviewSheet(
 }
 
 @Composable
+private fun RestoreReviewDetails(settings: UCloneSettings, review: RestoreReviewText, highRisk: Boolean) {
+    val syncsClone = review.plan.syncsCloneUser
+    val danger = MaterialTheme.ucloneColors.dangerTone.content
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        ReviewHeading("本次方案")
+        Text(
+            "${SwitchPolicyText.planLabel(settings)} · ${review.copyCount}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (review.dangerous) danger else MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ReviewHeading("覆盖顺序")
+        review.paths.forEachIndexed { index, path -> RestorePathCard(index + 1, path) }
+    }
+    ReviewNote("影响") {
+        Text(
+            if (syncsClone) "覆盖两侧所选 App 数据；不备份分身原数据。"
+            else "只覆盖主系统所选 App 数据；不读写分身 App 数据。",
+        )
+        Text("不会切换当前 Android 用户。")
+    }
+    ReviewNote("保护", color = if (review.dangerous) danger else MaterialTheme.colorScheme.onSurface) {
+        if (review.dangerous) {
+            Text("不保存临时检查点；主系统无法自动回滚。")
+        } else {
+            Text("先保存主系统当前分数据的临时检查点。只保护主系统，不保证进程终止或断电后可恢复。")
+            if (!syncsClone) Text("当前分数据不会同步；还原成功后尝试清理检查点。")
+        }
+    }
+    ReviewNote("失败", color = if (review.dangerous) danger else MaterialTheme.colorScheme.onSurface) {
+        if (syncsClone) Text("同步失败：不还原 MAIN，分身数据可能不完整。")
+        Text(
+            if (review.dangerous) "主系统开始写入后若失败，标为 UNKNOWN，需人工处理。"
+            else "还原遇到受控失败时，尝试把主系统回滚到操作前的 CLONE。",
+        )
+        if (syncsClone) Text("还原失败不会撤销已完成的分身同步。")
+    }
+    if (highRisk) {
+        ReviewNote("App 风险", color = MaterialTheme.ucloneColors.warning) {
+            Text("该 App 可能使用 Keystore 或受服务端风控影响。")
+        }
+    }
+}
+
+@Composable
 private fun RestorePathCard(step: Int, path: RestoreWritePath) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -109,22 +140,49 @@ private fun RestorePathCard(step: Int, path: RestoreWritePath) {
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { heading() },
             )
-            Text("来源：${path.source}", style = MaterialTheme.typography.bodyMedium)
-            Text("→ 写入：${path.target}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            RestorePathEndpoint("来源", path.source)
+            RestorePathEndpoint("目标", path.target, emphasized = true)
         }
     }
 }
 
 @Composable
-private fun ReviewNote(title: String, detail: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun RestorePathEndpoint(label: String, value: String, emphasized: Boolean = false) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(detail)
+        Text(
+            value,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun ReviewHeading(title: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = color,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun ReviewNote(
+    title: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ReviewHeading(title, color)
+        content()
     }
 }
 

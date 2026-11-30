@@ -1,7 +1,7 @@
 package com.uclone.restore.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,10 +25,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.uclone.restore.model.EnvironmentStatus
+import com.uclone.restore.model.User10CeState
 
 @Composable
 fun DiagnosticsScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modifier) {
@@ -47,145 +54,157 @@ fun DiagnosticsScreen(state: UiState, viewModel: UCloneViewModel, modifier: Modi
             ),
         verticalArrangement = Arrangement.spacedBy(UCloneSpacing.cardGap),
     ) {
-        ScreenLargeTitle("环境诊断", "查看 Root、用户、工作区与分身数据解锁状态。")
-        val ready = env?.root?.ok == true &&
-            env.user0Present &&
-            env.user10Present &&
-            env.dataAdbWritable.ok &&
-            env.snapshotDirReady.ok
+        ScreenLargeTitle("环境诊断")
         val rootOk = env?.root?.ok
-        fun checkLabel(value: Boolean?, yes: String, no: String): String = when (value) {
-            true -> yes
-            false -> no
-            null -> "未检测"
-        }
-        DiagnosticSummaryPanel(ready = ready, detected = env != null)
+        val privilegedChecks = env?.takeIf { rootOk == true }
+        val unverified = if (env == null) "未检测" else "未确认"
+        DiagnosticSummaryPanel(env, onRefresh = viewModel::refreshEnvironment)
         SectionCard("检查结果") {
-            InfoRow("Root 授权", checkLabel(rootOk, "已授权 · uid=0", "不可用"))
-            InfoRow("工作区", checkLabel(env?.dataAdbWritable?.ok?.takeIf { rootOk == true }, "可写", "未通过"))
-            InfoRow("当前用户", env?.currentUser?.takeIf { it.isNotBlank() } ?: "未检测")
-            InfoRow("主系统 user${state.settings.mainUserId}", checkLabel(env?.user0Present?.takeIf { rootOk == true }, "存在", "未确认"))
-            InfoRow("分身系统 user${state.settings.cloneUserId}", checkLabel(env?.user10Present?.takeIf { rootOk == true }, "存在", "未确认"))
-            InfoRow("分身 CE", env?.user10CeState?.userFacingLabel?.takeIf { rootOk == true } ?: "未检测")
-            ToolRow(
-                title = "重新检测环境",
-                description = "重新读取 Root、用户和工作区状态。",
-                actionLabel = "检测",
-                icon = Icons.Default.Refresh,
-                primary = true,
-                onClick = viewModel::refreshEnvironment,
-                showDivider = false,
-            )
-        }
-        SectionCard("目录与用户详情") {
-            SingleLinePathText(state.settings.rootDir)
-            InfoRow("快照目录", checkLabel(env?.snapshotDirReady?.ok?.takeIf { rootOk == true }, "已准备", "未准备"))
-            InfoRow("分身运行状态", env?.user10State?.takeIf { it.isNotBlank() && rootOk == true } ?: "未检测")
-            InfoRow("CE 基础目录", env?.user10CeBaseReadable?.detail?.takeIf { rootOk == true } ?: "未检测")
-            InfoRow("DE 基础目录", env?.user10DeBaseReadable?.detail?.takeIf { rootOk == true } ?: "未检测")
-        }
-        SectionCard("只读检测") {
-            ToolRow(
-                title = "检测分身 CE 状态",
-                description = "确认 user${state.settings.cloneUserId} 私有数据是否可读。",
-                actionLabel = "检测",
-                icon = Icons.Default.LockOpen,
-                onClick = viewModel::probeCloneCe,
-            )
-            ToolRow(
-                title = "生成分身系统调试日志",
-                description = "采集用户状态和目录诊断信息，不执行数据切换。",
-                actionLabel = "执行",
-                icon = Icons.Default.Sync,
-                onClick = viewModel::debugCloneSystem,
-                showDivider = false,
-            )
+            DiagnosticCheckRow("Root 授权", rootOk, "已授权 · uid=0", "未通过", unverified)
+            DiagnosticCheckRow("工作区", privilegedChecks?.dataAdbWritable?.ok, "可写", "未通过", unverified)
+            InfoRow("当前用户", env?.currentUser?.takeIf { it.isNotBlank() && it != "未知" } ?: unverified)
+            InfoRow("主系统 user${state.settings.mainUserId}", if (privilegedChecks?.user0Present == true) "存在" else unverified)
+            InfoRow("分身系统 user${state.settings.cloneUserId}", if (privilegedChecks?.user10Present == true) "存在" else unverified)
+            InfoRow("分身 CE", privilegedChecks?.user10CeState?.userFacingLabel ?: unverified)
+            DiagnosticCheckRow("快照目录", privilegedChecks?.snapshotDirReady?.ok, "已准备", "未通过", unverified)
         }
         SectionCard("分身系统控制") {
             ToolRow(
-                title = "无感启动并解锁分身",
-                description = "使用已保存凭据启动并解锁 user${state.settings.cloneUserId}；完成后保持运行。",
-                actionLabel = "启动",
+                title = "启动并解锁分身",
+                description = "使用已保存凭据，完成后分身保持运行。",
+                actionLabel = "解锁",
                 icon = Icons.Default.LockOpen,
                 onClick = viewModel::unlockCloneWithCredential,
             )
             ToolRow(
-                title = "仅启动分身用户",
-                description = "启动 user${state.settings.cloneUserId}，不输入凭据，也不切换前台用户。",
+                title = "仅启动分身",
+                description = "不输入凭据，不切换前台。",
                 actionLabel = "启动",
                 icon = Icons.Default.PlayArrow,
                 onClick = viewModel::startCloneUser,
             )
             ToolRow(
-                title = "切换到分身系统解锁",
-                description = "把设备前台切换到 user${state.settings.cloneUserId}，由用户完成交互解锁。",
+                title = "切换到分身手动解锁",
+                description = "切换前台后，请在锁屏上解锁。",
                 actionLabel = "切换",
                 icon = Icons.Default.Sync,
                 onClick = viewModel::switchToCloneUser,
                 showDivider = false,
             )
         }
+        SectionCard("只读检测") {
+            ToolRow(
+                title = "分身 CE 检测",
+                description = "检查分身私有数据是否可读。",
+                actionLabel = "检测",
+                icon = Icons.Default.LockOpen,
+                onClick = viewModel::probeCloneCe,
+            )
+            ToolRow(
+                title = "分身调试日志",
+                description = "生成后，在「历史」中查看日志路径。",
+                actionLabel = "生成",
+                icon = Icons.Default.Sync,
+                onClick = viewModel::debugCloneSystem,
+                showDivider = false,
+            )
+        }
+        DiagnosticTechnicalDetails(state.settings.rootDir, privilegedChecks, unverified)
     }
 }
 
 @Composable
-private fun DiagnosticSummaryPanel(ready: Boolean, detected: Boolean) {
-    val accent = if (ready) MaterialTheme.ucloneColors.success else MaterialTheme.ucloneColors.warning
-    val container = if (ready) {
-        MaterialTheme.ucloneColors.successContainer
-    } else {
-        MaterialTheme.ucloneColors.warningContainer
+private fun DiagnosticCheckRow(label: String, result: Boolean?, passed: String, failed: String, unverified: String) {
+    val (value, color) = when (result) {
+        true -> passed to MaterialTheme.colorScheme.onSurface
+        false -> failed to MaterialTheme.colorScheme.error
+        null -> unverified to MaterialTheme.colorScheme.onSurfaceVariant
     }
+    InfoRow(label, value, valueColor = color)
+}
+
+@Composable
+private fun DiagnosticTechnicalDetails(rootDir: String, env: EnvironmentStatus?, unverified: String) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    SectionCard("技术详情") {
+        CompactActionButton(
+            text = if (expanded) "收起详情" else "展开详情",
+            onClick = { expanded = !expanded },
+            modifier = Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+        )
+        if (expanded) {
+            Text("工作区路径", style = MaterialTheme.typography.labelMedium)
+            SingleLinePathText(rootDir)
+            InfoRow("分身运行状态", env?.user10State?.takeIf { it.isNotBlank() } ?: unverified)
+            InfoRow("CE 基础目录", env?.user10CeBaseReadable?.detail ?: unverified)
+            InfoRow("DE 基础目录", env?.user10DeBaseReadable?.detail ?: unverified)
+        }
+    }
+}
+
+private enum class DiagnosticStatus(val title: String, val nextStep: String?, val tone: StatusTone) {
+    NOT_CHECKED("尚未检测", null, StatusTone.NEUTRAL),
+    ROOT_FAILED("Root 检查未通过", "确认 UClone 已获得 Root 授权，再重新检测。", StatusTone.DANGER),
+    WORKSPACE_FAILED("工作区检查未通过", "查看未通过的目录和工作区路径。", StatusTone.DANGER),
+    USERS_UNCONFIRMED("用户未确认", "核对主系统和分身的用户 ID。", StatusTone.WARNING),
+    CLONE_STOPPED("分身未启动", "如需访问分身 CE，请先启动并解锁。", StatusTone.WARNING),
+    CLONE_LOCKED("分身未解锁", "如需访问分身 CE，请先解锁。", StatusTone.WARNING),
+    CLONE_UNCONFIRMED("分身状态未确认", "运行下方的分身 CE 检测。", StatusTone.WARNING),
+    READY("基础环境正常", null, StatusTone.SUCCESS),
+}
+
+@Composable
+private fun DiagnosticSummaryPanel(env: EnvironmentStatus?, onRefresh: () -> Unit) {
+    val status = when {
+        env == null -> DiagnosticStatus.NOT_CHECKED
+        !env.root.ok -> DiagnosticStatus.ROOT_FAILED
+        !env.dataAdbWritable.ok || !env.snapshotDirReady.ok -> DiagnosticStatus.WORKSPACE_FAILED
+        !env.user0Present || !env.user10Present -> DiagnosticStatus.USERS_UNCONFIRMED
+        env.user10CeState is User10CeState.NotStarted -> DiagnosticStatus.CLONE_STOPPED
+        env.user10CeState is User10CeState.StartedLocked -> DiagnosticStatus.CLONE_LOCKED
+        env.user10CeState is User10CeState.RunningUnlocked -> DiagnosticStatus.READY
+        else -> DiagnosticStatus.CLONE_UNCONFIRMED
+    }
+    val tone = MaterialTheme.ucloneColors.tone(status.tone)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.ucloneColors.groupedSurface,
-        border = BorderStroke(0.5.dp, accent.copy(alpha = 0.20f)),
+        border = BorderStroke(0.5.dp, tone.content.copy(alpha = 0.20f)),
     ) {
-        Row(
-            Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                modifier = Modifier.size(48.dp),
-                shape = CircleShape,
-                color = container,
-                contentColor = accent,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (ready) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = CircleShape,
+                    color = tone.container,
+                    contentColor = tone.content,
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            when (status) {
+                                DiagnosticStatus.NOT_CHECKED -> Icons.Default.Refresh
+                                DiagnosticStatus.READY -> Icons.Default.CheckCircle
+                                else -> Icons.Default.WarningAmber
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(status.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    status.nextStep?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    "诊断结论",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    when {
-                        !detected -> "尚未检测"
-                        ready -> "基础环境正常"
-                        else -> "存在需要处理的项目"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    when {
-                        !detected -> "重新检测后会汇总 Root、用户与工作区状态。"
-                        ready -> "Root、目标用户和 UClone 工作区已满足基础条件。"
-                        else -> "查看下方失败项；只读检测不会修改 App 数据。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            CompactActionButton(
+                text = if (env == null) "检测环境" else "重新检测",
+                icon = Icons.Default.Refresh,
+                onClick = onRefresh,
+                primary = true,
+            )
         }
     }
 }
