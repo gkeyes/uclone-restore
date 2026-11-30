@@ -28,6 +28,7 @@ import com.uclone.restore.model.TaskRecord
 import com.uclone.restore.model.TaskStatus
 import com.uclone.restore.model.TaskType
 import com.uclone.restore.model.UCloneSettings
+import com.uclone.restore.model.User10CeState
 import com.uclone.restore.root.RootEnvironmentChecker
 import com.uclone.restore.root.RootShellExecutor
 import com.uclone.restore.root.ShellResult
@@ -165,6 +166,29 @@ internal class PreviewUiFixture(targetContext: Context) {
             confirmedMainPackages = setOf(WECHAT),
             unknownSwitchPackages = if (libraryPopulated) setOf(FIREFOX) else setOf(FIREFOX, COOLAPK),
         )
+    }
+
+    fun homeNotStartedState(): UiState {
+        val initial = state()
+        return initial.copy(environment = requireNotNull(initial.environment).copy(
+            user10State = "SHUTDOWN",
+            user10CeState = User10CeState.NotStarted,
+            user10CeBaseReadable = CheckResult(false, "分身未启动"),
+            user10DeBaseReadable = CheckResult(false, "分身未启动"),
+        ))
+    }
+
+    fun scrollingAppsState(): UiState {
+        val initial = state()
+        // These inert rows only extend scene 13; all other captures keep the original six apps.
+        val extra = listOf(
+            "calendar" to "日历", "contacts" to "联系人", "camera" to "相机", "calculator" to "计算器",
+            "recorder" to "录音机", "clock" to "时钟", "mail" to "邮件", "video" to "视频",
+            "weather" to "天气", "maps" to "地图", "music" to "音乐", "reader" to "阅读",
+        ).mapIndexed { index, (slug, label) ->
+            app("preview.uclone.$slug", label, 10407 + index, system = true, clone = index % 2 == 0)
+        }
+        return initial.copy(apps = initial.apps + extra)
     }
 
     private fun app(

@@ -35,7 +35,8 @@ if [[ "$capture" == true ]]; then
     adb -e shell settings get system font_scale
   } > "$output/EMULATOR.txt"
   for shot in 01-home 02-apps 03-app-detail 04-data-empty 05-data-list 06-backup-detail \
-    07-restore-review 08-history 09-settings 10-diagnostics 11-dark-solid; do
+    07-restore-review 08-history 09-settings 10-diagnostics 11-dark-solid \
+    12-home-not-started 13-apps-scrolled; do
     if [[ ! -s "$output/$shot.png" ]]; then
       printf 'Missing preview screenshot: %s\n' "$shot" >&2
       if ((status == 0)); then status=1; fi

@@ -12,6 +12,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
@@ -112,6 +115,32 @@ class UiParityPreviewTest {
         composeRule.runOnIdle { appearance.value = UCloneAppearance(UCloneThemeMode.DARK, reduceTransparency = true) }
         tab("DATA")
         capture("11-dark-solid.png", text("6 份备份"), composeRule.onNodeWithContentDescription("切换为浅色"))
+    }
+
+    @Test
+    fun notStartedHomeAndScrolledApps() {
+        mount()
+        // Change only the rendered snapshot; never tap 启动分身 or run a check.
+        composeRule.runOnIdle { snapshot.value = fixture.homeNotStartedState() }
+        capture(
+            "12-home-not-started.png",
+            text("分身未启动"),
+            composeRule.onNodeWithTag("home_clone_user_icon", useUnmergedTree = true),
+            composeRule.onNodeWithTag("home_environment_artwork", useUnmergedTree = true),
+        )
+
+        composeRule.runOnIdle { snapshot.value = fixture.scrollingAppsState() }
+        tab("APPS")
+        // Use the app row's production LazyColumn key, not gesture velocity or an index.
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToKey("org.mozilla.firefox")
+        val firefox = text("Firefox").assertIsDisplayed()
+        val chrome = composeRule.onNodeWithTag("uclone_top_navigation", useUnmergedTree = true)
+        val top = firefox.fetchSemanticsNode().boundsInRoot.top
+        val chromeBottom = chrome.fetchSemanticsNode().boundsInRoot.bottom
+        val density = composeRule.activity.resources.displayMetrics.density
+        assertTrue("Firefox must be anchored near the scrolled top chrome", top < chromeBottom + 64f * density)
+        capture("13-apps-scrolled.png", firefox, chrome, composeRule.onNodeWithTag("uclone_nav_APPS"))
     }
 
     private fun mount(libraryPopulated: Boolean = true) {
