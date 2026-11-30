@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,9 +60,12 @@ fun SettingsScreen(
     modifier: Modifier,
     openDiagnostics: () -> Unit,
     onOpenHistory: () -> Unit,
+    appearance: UCloneAppearance = UCloneAppearance(),
+    onAppearanceChange: (UCloneAppearance) -> Unit = {},
 ) {
     val context = LocalContext.current
     var draft by remember(state.settings) { mutableStateOf(state.settings) }
+    var chooseTheme by remember { mutableStateOf(false) }
     var confirmClearLogs by remember { mutableStateOf(false) }
     var resetConfirmStage by remember { mutableStateOf(0) }
     var confirmOwnershipRepair by remember { mutableStateOf(false) }
@@ -80,7 +87,7 @@ fun SettingsScreen(
     ) {
         TopLevelHeader(
             title = "设置",
-            description = "切换策略、用户、工作区与维护",
+            description = "外观、切换策略与设备设置",
             taskActive = state.currentTask.task != null,
             onOpenHistory = onOpenHistory,
         )
@@ -91,6 +98,20 @@ fun SettingsScreen(
                     Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
                 },
             )
+        }
+        SectionCard("外观") {
+            PolicySettingRow(
+                title = "主题",
+                value = appearance.mode.label,
+                description = "浅色、深色或跟随系统；即时应用。",
+                onClick = { chooseTheme = true },
+            )
+            HorizontalDivider(color = MaterialTheme.ucloneColors.separator)
+            ToggleRow(
+                label = "降低透明度",
+                checked = appearance.reduceTransparency,
+                description = "浮动控件改用实色，保留轮廓和选中状态。",
+            ) { onAppearanceChange(appearance.copy(reduceTransparency = it)) }
         }
         SwitchStrategySection(draft) { switchPolicyDialog = it }
         SectionCard("诊断与维护") {
@@ -239,6 +260,35 @@ fun SettingsScreen(
                 showDivider = false,
             )
         }
+    }
+    VisibleSheetHost(chooseTheme) {
+        UCloneAlertSheet(
+            onDismissRequest = { chooseTheme = false },
+            title = { Text("选择主题") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    UCloneThemeMode.entries.forEach { mode ->
+                        val selected = appearance.mode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = UCloneSpacing.touchTarget)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onAppearanceChange(appearance.copy(mode = mode)) },
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { DialogActionButton("完成", onClick = { chooseTheme = false }, primary = true) },
+        )
     }
     VisibleSheetHost(confirmOwnershipRepair) {
         val ownership = state.workspaceOwnership

@@ -2,34 +2,38 @@ package com.uclone.restore.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -59,8 +63,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,11 +75,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -80,6 +91,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uclone.restore.launcher.LauncherShortcutRequest
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal enum class Destination(val label: String, val icon: ImageVector?) {
     HOME("首页", Icons.Default.Home),
@@ -123,8 +136,9 @@ fun UCloneApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val titleCollapseStates = remember { TitleCollapseStates() }
     val titleCollapsed = titleCollapseStates[destination]
+    val appearance = rememberUCloneAppearance()
 
-    UCloneTheme {
+    UCloneTheme(appearance = appearance.value) {
         DisposableEffect(lifecycleOwner, viewModel) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshTaskHistory()
@@ -165,6 +179,8 @@ fun UCloneApp(
                     state = state,
                     viewModel = viewModel,
                     modifier = modifier,
+                    appearance = appearance.value,
+                    onAppearanceChange = { appearance.value = it },
                     openAppDetail = {
                         previousTopLevelDestination = destination.takeIf { it in topLevelDestinations }
                             ?: previousTopLevelDestination
@@ -247,7 +263,8 @@ private fun CompactShell(
         .asPaddingValues()
         .calculateTopPadding() + if (destination in topLevelDestinations) 12.dp else 68.dp
     val bottomContentPadding = if (destination in topLevelDestinations) {
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 84.dp
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+            FloatingTabBarHeight + UCloneSpacing.xs + UCloneSpacing.sm
     } else {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
     }
@@ -459,85 +476,145 @@ private fun AppScaffold(
     }
 }
 
+// Fixed chrome geometry; the selection only stretches while a finger is dragging it.
+private val FloatingTabBarHeight = 64.dp
+private val FloatingTabLensHeight = 56.dp
+private val FloatingTabInset = UCloneSpacing.xxs
+private val FloatingTabLensGap = 2.dp
+
 @Composable
 internal fun FloatingTabBar(
     destination: Destination,
     onSelect: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    val lastIndex = topLevelDestinations.lastIndex
+    val selectedIndex = topLevelDestinations.indexOfFirst(destination::belongsTo).coerceAtLeast(0)
+    val palette = glassTabPalette()
+    val reduceMotion = rememberReduceMotionEnabled()
+    val haptic = rememberHaptics()
+    val selectTab: (Int) -> Unit = { index ->
+        if (index != selectedIndex) haptic(UCloneHaptic.SegmentTick)
+        onSelect(topLevelDestinations[index])
+    }
+    val latestSelectTab by rememberUpdatedState(selectTab)
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+
+    val settledPosition = remember { Animatable(selectedIndex.toFloat(), visibilityThreshold = 0.001f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var fingerPosition by remember { mutableFloatStateOf(Float.NaN) }
+    var settleRevision by remember { mutableIntStateOf(0) }
+    fun finishDrag() {
+        if (isDragging) {
+            isDragging = false
+            // Even a start and finish delivered in the same frame must settle back to a slot.
+            settleRevision += 1
+        }
+    }
+    val liftProgress = animateFloatAsState(
+        targetValue = if (isDragging && !reduceMotion) 1f else 0f,
+        animationSpec = if (isDragging) UCloneMotion.pressIn() else UCloneMotion.effects(),
+        label = "bottomNavigationLensLift",
+    )
+    val readingInset = if (useStackedLayoutForLargeText()) UCloneSpacing.xxs else UCloneSpacing.xs
+    LaunchedEffect(selectedIndex, isDragging, settleRevision, reduceMotion) {
+        if (isDragging) return@LaunchedEffect
+        // Hand the finger's last position to the spring before returning to the selected slot.
+        if (!fingerPosition.isNaN()) {
+            settledPosition.snapTo(fingerPosition)
+            fingerPosition = Float.NaN
+        }
+        if (reduceMotion) settledPosition.snapTo(selectedIndex.toFloat())
+        else settledPosition.animateTo(selectedIndex.toFloat(), UCloneMotion.spatial())
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-        contentAlignment = Alignment.Center,
+            .padding(start = UCloneSpacing.sm, end = UCloneSpacing.sm, bottom = UCloneSpacing.xs),
     ) {
+        val itemWidth = (maxWidth - FloatingTabInset * 2).coerceAtLeast(0.dp) / topLevelDestinations.size
+        val (itemWidthPx, insetPx) = with(LocalDensity.current) {
+            itemWidth.toPx() to FloatingTabInset.toPx()
+        }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        fun lensPosition(): Float = (if (fingerPosition.isNaN()) settledPosition.value else fingerPosition)
+            .coerceIn(0f, lastIndex.toFloat())
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp),
-        ) {
-            LiquidGlassSurface(
-                role = GlassRole.BottomNavigation,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("uclone_bottom_navigation"),
-            ) {}
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val itemWidth = maxWidth / topLevelDestinations.size
-                val selectedIndex = topLevelDestinations
-                    .indexOfFirst(destination::belongsTo)
-                    .coerceAtLeast(0)
-                val reduceMotion = rememberReduceMotionEnabled()
-                if (reduceMotion) {
-                    Crossfade(
-                        targetState = selectedIndex,
-                        animationSpec = tween(150),
-                        label = "bottomNavigationSelectionFade",
-                    ) { index ->
-                        LiquidGlassSurface(
-                            role = GlassRole.BottomSelectionLens,
-                            modifier = Modifier
-                                .offset(x = (itemWidth * index) + 4.dp, y = 4.dp)
-                                .width(itemWidth - 8.dp)
-                                .height(52.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        ) {}
-                    }
-                } else {
-                    val selectionOffset by animateDpAsState(
-                        targetValue = (itemWidth * selectedIndex) + 4.dp,
-                        animationSpec = UCloneMotion.spatial(),
-                        label = "bottomNavigationSelection",
-                    )
-                    LiquidGlassSurface(
-                        role = GlassRole.BottomSelectionLens,
-                        modifier = Modifier
-                            .offset(x = selectionOffset, y = 4.dp)
-                            .width(itemWidth - 8.dp)
-                            .height(52.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    ) {}
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .selectableGroup(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val haptic = rememberHaptics()
-                    topLevelDestinations.forEach { item ->
-                        val itemSelected = destination.belongsTo(item)
-                        FloatingTabItem(
-                            item = item,
-                            selected = itemSelected,
-                            onClick = {
-                                if (!itemSelected) haptic(UCloneHaptic.SegmentTick)
-                                onSelect(item)
+                .height(FloatingTabBarHeight)
+                .testTag("uclone_bottom_navigation")
+                .pointerInput(itemWidthPx, insetPx, rtl) {
+                    if (itemWidthPx <= 0f) return@pointerInput
+                    // The parent claims only horizontal motion beyond touch slop. A simple tap
+                    // stays with the child selectable (including its role and accessibility action).
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragCancel = ::finishDrag,
+                            onDragEnd = {
+                                val index = lensPosition().roundToInt()
+                                finishDrag()
+                                if (index != latestSelectedIndex) latestSelectTab(index)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                val x = if (rtl) size.width - change.position.x else change.position.x
+                                fingerPosition = ((x - insetPx) / itemWidthPx - 0.5f)
+                                    .coerceIn(0f, lastIndex.toFloat())
                             },
                         )
+                    } finally {
+                        finishDrag()
                     }
+                },
+        ) {
+            LiquidGlassSurface(role = GlassRole.BottomNavigation, modifier = Modifier.fillMaxSize()) {}
+            // Stable reading area, separate from the exposed, refracting rim of the 64dp capsule.
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = readingInset)
+                    .fillMaxWidth()
+                    .height(FloatingTabBarHeight - readingInset * 2)
+                    .background(palette.readingSurface, GlassCapsuleShape),
+            )
+            if (itemWidth > FloatingTabLensGap * 2) {
+                val lift = { if (reduceMotion) 0f else liftProgress.value.coerceIn(0f, 1f) }
+                LiquidSelectionLens(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset {
+                            val x = insetPx + FloatingTabLensGap.toPx() + itemWidthPx * lensPosition()
+                            IntOffset(x.roundToInt(), 0)
+                        }
+                        .width(itemWidth - FloatingTabLensGap * 2)
+                        .height(FloatingTabLensHeight)
+                        .testTag("uclone_bottom_navigation_lens"),
+                    ink = palette.selectionInk,
+                    lift = lift,
+                    deform = {
+                        val position = lensPosition()
+                        val inBetween = 2f * abs(position - position.roundToInt())
+                        val progress = lift()
+                        scaleX = 1f + progress * (0.10f + 0.10f * inBetween)
+                        scaleY = 1f + progress * (0.06f - 0.16f * inBetween)
+                    },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = FloatingTabInset).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                topLevelDestinations.forEachIndexed { index, item ->
+                    FloatingTabItem(
+                        item = item,
+                        selected = index == selectedIndex,
+                        palette = palette,
+                        onClick = { selectTab(index) },
+                    )
                 }
             }
         }
@@ -545,31 +622,28 @@ internal fun FloatingTabBar(
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.FloatingTabItem(
+private fun RowScope.FloatingTabItem(
     item: Destination,
     selected: Boolean,
+    palette: GlassTabPalette,
     onClick: () -> Unit,
 ) {
     val largeText = useStackedLayoutForLargeText()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
     val reduceMotion = rememberReduceMotionEnabled()
     val contentScale by animateFloatAsState(
         targetValue = if (pressed && !reduceMotion) UCloneMotion.PressedScale else 1f,
         animationSpec = when {
-            reduceMotion -> androidx.compose.animation.core.snap()
+            reduceMotion -> snap()
             pressed -> UCloneMotion.pressIn()
             else -> UCloneMotion.pressRelease()
         },
         label = "bottomNavigationItemPressScale",
     )
-    val contentAlpha by animateFloatAsState(
-        targetValue = if (pressed) 0.72f else 1f,
-        animationSpec = motionSpec(UCloneMotion.effects()),
-        label = "bottomNavigationItemPressAlpha",
-    )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (selected) palette.selectedForeground else palette.unselectedForeground,
         animationSpec = motionSpec(UCloneMotion.effects()),
         label = "bottomNavigationItemColor",
     )
@@ -587,13 +661,18 @@ private fun androidx.compose.foundation.layout.RowScope.FloatingTabItem(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        if (focused) {
+            Box(
+                Modifier.matchParentSize().padding(horizontal = 2.dp, vertical = 4.dp)
+                    .border(1.dp, palette.selectedForeground, CircleShape),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = contentScale
                     scaleY = contentScale
-                    alpha = contentAlpha
                 }
                 .padding(vertical = if (largeText) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -602,7 +681,7 @@ private fun androidx.compose.foundation.layout.RowScope.FloatingTabItem(
             Icon(
                 item.icon!!,
                 contentDescription = null,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(if (largeText) 21.dp else 24.dp),
                 tint = contentColor,
             )
             Spacer(Modifier.height(2.dp))
@@ -717,6 +796,8 @@ private fun DestinationContent(
     state: UiState,
     viewModel: UCloneViewModel,
     modifier: Modifier,
+    appearance: UCloneAppearance,
+    onAppearanceChange: (UCloneAppearance) -> Unit,
     openAppDetail: () -> Unit,
     openActiveBackup: (String) -> Unit,
     openPassiveBackup: (com.uclone.restore.model.RestoreBackupEntry) -> Unit,
@@ -747,7 +828,10 @@ private fun DestinationContent(
         ) {
             val pageModifier = Modifier.fillMaxSize()
             when (target) {
-                Destination.HOME -> HomeScreen(state, viewModel, pageModifier, openAppDetail, onOpenHistory)
+                Destination.HOME -> HomeScreen(
+                    state, viewModel, pageModifier, openAppDetail, onOpenHistory,
+                    onOpenDiagnostics = openDiagnostics,
+                )
                 Destination.APPS -> AppListScreen(state, viewModel, pageModifier, openAppDetail, onOpenHistory)
                 Destination.DATA -> DataScreen(
                     state = state,
@@ -758,7 +842,11 @@ private fun DestinationContent(
                     onOpenHistory = onOpenHistory,
                 )
                 Destination.HISTORY -> HistoryScreen(state, viewModel, pageModifier)
-                Destination.SETTINGS -> SettingsScreen(state, viewModel, pageModifier, openDiagnostics, onOpenHistory)
+                Destination.SETTINGS -> SettingsScreen(
+                    state, viewModel, pageModifier, openDiagnostics, onOpenHistory,
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
+                )
                 Destination.DIAGNOSTICS -> DiagnosticsScreen(state, viewModel, pageModifier)
                 Destination.DETAIL -> AppDetailScreen(state, viewModel, pageModifier)
                 Destination.DATA_DETAIL -> DataBackupDetailScreen(

@@ -20,6 +20,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,15 +34,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +81,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -452,8 +455,9 @@ fun VisibleSheetHost(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 /**
- * Bottom sheet with the AlertDialog slot API: top corners 28dp, 36×4dp drag handle, drag-down /
- * scrim tap / predictive back to dismiss, spring entrance and 220ms accelerating exit.
+ * Floating 34dp-radius sheet. The visible page remains under a light scrim, while the
+ * independent dialog uses an opaque reading surface and never captures the host window.
+ * Only the header drags, so steps, pickers and other body content can scroll independently.
  */
 @Composable
 fun UCloneAlertSheet(
@@ -502,15 +506,17 @@ fun UCloneAlertSheet(
                     Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.ucloneColors.scrim)
-                        .clickable(interactionSource = null, indication = null, onClick = dismiss),
+                        .clickable(interactionSource = null, indication = null, onClick = dismiss)
+                        .semantics { contentDescription = "关闭面板" },
                 )
             }
             AnimatedVisibility(
                 visibleState = visibility,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .statusBarsPadding()
-                    .padding(top = UCloneSpacing.lg),
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = UCloneSpacing.sm)
+                    .padding(top = UCloneSpacing.lg, bottom = UCloneSpacing.sm),
                 enter = if (reduceMotion) fadeIn(snap()) else {
                     slideInVertically(UCloneMotion.sheetEnter<IntOffset>()) { it } + fadeIn(UCloneMotion.effects())
                 },
@@ -518,52 +524,54 @@ fun UCloneAlertSheet(
                     slideOutVertically(UCloneMotion.exit<IntOffset>()) { it } + fadeOut(UCloneMotion.exit())
                 },
             ) {
-                val hairline = MaterialTheme.ucloneColors.separator
                 Surface(
                     modifier = modifier
-                        .widthIn(max = 640.dp)
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth()
-                        .graphicsLayer { translationY = dragOffset + backProgress * backShiftPx }
-                        .draggable(
-                            orientation = Orientation.Vertical,
-                            state = rememberDraggableState { delta ->
-                                dragOffset = (dragOffset + delta).coerceAtLeast(0f)
-                            },
-                            onDragStopped = { velocity ->
-                                if (dragOffset > dismissThresholdPx || velocity > 1800f) {
-                                    dismiss()
-                                } else {
-                                    scope.launch {
-                                        animate(dragOffset, 0f, animationSpec = UCloneMotion.spatial()) { v, _ -> dragOffset = v }
-                                    }
-                                }
-                            },
-                        )
-                        .drawBehind {
-                            drawLine(hairline, Offset(size.width * 0.08f, 0f), Offset(size.width * 0.92f, 0f), strokeWidth = 1f)
-                        },
-                    shape = RoundedCornerShape(topStart = UCloneRadius.sheet, topEnd = UCloneRadius.sheet),
+                        .graphicsLayer { translationY = dragOffset + backProgress * backShiftPx },
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.ucloneColors.raised,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.ucloneColors.glassHighlight),
+                    shadowElevation = 16.dp,
                 ) {
-                    Column(
-                        Modifier
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .padding(start = UCloneSpacing.lg, end = UCloneSpacing.lg, bottom = UCloneSpacing.md),
-                    ) {
-                        Box(
+                    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = UCloneSpacing.sm)) {
+                        Column(
                             Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .padding(top = UCloneSpacing.xs, bottom = UCloneSpacing.md)
-                                .size(width = 36.dp, height = 4.dp)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = UCloneAlpha.tertiary * 0.6f), CircleShape),
-                        )
-                        if (title != null) {
-                            CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.titleLarge) {
-                                Box(Modifier.semantics { heading() }) { title() }
+                                .fillMaxWidth()
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        dragOffset = (dragOffset + delta).coerceAtLeast(0f)
+                                    },
+                                    onDragStopped = { velocity ->
+                                        if (dragOffset > dismissThresholdPx || velocity > 1800f) {
+                                            dismiss()
+                                        } else if (reduceMotion) {
+                                            dragOffset = 0f
+                                        } else {
+                                            scope.launch {
+                                                animate(dragOffset, 0f, animationSpec = UCloneMotion.spatial()) { offset, _ ->
+                                                    dragOffset = offset
+                                                }
+                                            }
+                                        }
+                                    },
+                                ),
+                        ) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = UCloneSpacing.xs, bottom = UCloneSpacing.md)
+                                    .size(width = 36.dp, height = 5.dp)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f), CircleShape),
+                            )
+                            if (title != null) {
+                                CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.titleLarge) {
+                                    Box(Modifier.semantics { heading() }) { title() }
+                                }
+                                Spacer(Modifier.height(UCloneSpacing.sm))
                             }
-                            Spacer(Modifier.height(UCloneSpacing.sm))
                         }
                         if (text != null) {
                             CompositionLocalProvider(
@@ -577,14 +585,25 @@ fun UCloneAlertSheet(
                                 ) { text() }
                             }
                         }
-                        Spacer(Modifier.height(UCloneSpacing.lg))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.xs, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            dismissButton?.invoke()
-                            confirmButton()
+                        Spacer(Modifier.height(UCloneSpacing.md))
+                        if (dismissButton != null && useStackedLayoutForLargeText()) {
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xs),
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                confirmButton()
+                                dismissButton()
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(UCloneSpacing.xs, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                dismissButton?.invoke()
+                                confirmButton()
+                            }
                         }
                     }
                 }

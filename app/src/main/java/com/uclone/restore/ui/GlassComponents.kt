@@ -1,6 +1,5 @@
 package com.uclone.restore.ui
 
-import android.os.Build
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -22,14 +21,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,9 +38,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -53,13 +56,26 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.opacity
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.isRuntimeShaderSupported
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle
+
+/*
+ * Optical parameters follow ToolBox-Android (91a1c72, MIT, Copyright (c) 2026 Jian Chen).
+ * Its LiquidBottomTabs design comes from Kyant0/AndroidLiquidGlass, catalog @ 65ab177,
+ * Copyright Kyant, licensed under Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+ * UClone uses Backdrop 2.0.1, Shapes 1.2.1, and its own accessible tab/reading layers;
+ * no ToolBox component or vendored gesture implementation is included.
+ */
 
 internal enum class GlassRole {
     Navigation,
     SelectionLens,
     BottomNavigation,
-    BottomSelectionLens,
     ToolbarControl,
     PrimaryAction,
 }
@@ -72,7 +88,9 @@ private data class GlassSpec(
     val useVibrancy: Boolean,
 )
 
-private val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+internal val GlassCapsuleShape = Capsule()
+
+private val LocalGlassBackdrop = compositionLocalOf<Backdrop?> { null }
 private val LocalReduceMotionEnabled = staticCompositionLocalOf { false }
 
 @Composable
@@ -81,13 +99,16 @@ internal fun GlassBackdropHost(
     background: @Composable BoxScope.() -> Unit,
     overlay: @Composable BoxScope.() -> Unit,
 ) {
-    val backdrop = rememberLayerBackdrop()
+    // Backdrop's AGSL lens (not just RenderEffect blur) needs API 33 and a HW window.
+    val reduceTransparency = rememberReduceTransparencyEnabled()
+    val capture = !reduceTransparency && isRuntimeShaderSupported() && LocalView.current.isHardwareAccelerated
+    val backdrop = if (capture) rememberLayerBackdrop() else null
     Box(modifier) {
+        // The page and chrome are siblings. Don't capture the tab labels, highlights or lens.
         CompositionLocalProvider(LocalGlassBackdrop provides null) {
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .layerBackdrop(backdrop),
+                modifier = Modifier.matchParentSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
                 content = background,
             )
         }
@@ -108,8 +129,6 @@ internal fun LiquidGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalGlassBackdrop.current
-    val density = LocalDensity.current
-    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val reduceMotion = rememberReduceMotionEnabled()
@@ -129,50 +148,43 @@ internal fun LiquidGlassSurface(
     )
     val shape = role.shape()
     val spec = role.spec()
-    val surfaceColor = if (tint.isSpecified) {
-        tint.copy(alpha = spec.surfaceAlpha)
+    val navigationSurface = MaterialTheme.ucloneColors.navigationSurface.copy(alpha = 1f)
+    val surfaceAlpha = if (role == GlassRole.BottomNavigation && navigationSurface.luminance() > 0.5f) {
+        0.24f // Toolbox uses a lighter floating tint in light mode.
     } else {
-        when (role) {
-            GlassRole.SelectionLens,
-            GlassRole.BottomSelectionLens,
-            GlassRole.PrimaryAction,
-            -> MaterialTheme.colorScheme.primary.copy(alpha = spec.surfaceAlpha)
-
-            GlassRole.Navigation,
-            GlassRole.BottomNavigation,
-            GlassRole.ToolbarControl,
-            -> MaterialTheme.ucloneColors.navigationSurface.copy(alpha = spec.surfaceAlpha)
-        }
+        spec.surfaceAlpha
     }
-    val opticalModifier = if (
-        backdrop != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        view.isHardwareAccelerated
-    ) {
-        val blurPx = with(density) { spec.blurDp.dp.toPx() }
-        val refractionHeightPx = with(density) { spec.refractionHeightDp.dp.toPx() }
-        val refractionAmountPx = with(density) { spec.refractionAmountDp.dp.toPx() }
+    val surfaceColor = (if (tint.isSpecified) tint else when (role) {
+        GlassRole.SelectionLens, GlassRole.PrimaryAction -> MaterialTheme.colorScheme.primary
+        else -> navigationSurface
+    }).copy(alpha = surfaceAlpha)
+    val opticalModifier = if (backdrop != null) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
-                if (spec.useVibrancy) vibrancy()
-                blur(blurPx)
-                lens(
-                    refractionHeight = refractionHeightPx,
-                    refractionAmount = refractionAmountPx,
-                    depthEffect = true,
-                    chromaticAberration = false,
-                )
+                // Backdrop 2.0.1 also observes its effect block on attach, before layout.
+                if (!size.isEmpty()) {
+                    if (spec.useVibrancy) vibrancy()
+                    blur(spec.blurDp.dp.toPx())
+                    lens(
+                        refractionHeight = spec.refractionHeightDp.dp.toPx(),
+                        refractionAmount = spec.refractionAmountDp.dp.toPx(),
+                        depthEffect = role != GlassRole.BottomNavigation,
+                    )
+                }
             },
-            layerBlock = {
+            highlight = { Highlight.Default },
+            layerBlock = if (onClick != null) ({
                 scaleX = scale
                 scaleY = scale
-            },
+            }) else null,
             onDrawSurface = { drawRect(surfaceColor) },
         )
     } else {
-        Modifier.background(surfaceColor, shape)
+        Modifier
+            .background(surfaceColor.compositeOver(navigationSurface), shape)
+            .border(0.5.dp, MaterialTheme.ucloneColors.separator, shape)
     }
     val clickableModifier = if (onClick != null) {
         Modifier.clickable(
@@ -188,11 +200,6 @@ internal fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .then(opticalModifier)
-            .border(
-                width = 0.5.dp,
-                color = MaterialTheme.ucloneColors.glassHighlight.copy(alpha = 0.72f),
-                shape = shape,
-            )
             .then(clickableModifier)
             .alpha((if (enabled) 1f else 0.45f) * pressAlpha),
         contentAlignment = Alignment.Center,
@@ -201,6 +208,94 @@ internal fun LiquidGlassSurface(
             content()
         }
     }
+}
+
+private const val TabReadingAlpha = 0.96f
+private const val TabSelectionAlpha = 0.10f
+private const val LiftedBackdropAlpha = 0.14f
+private const val TabLabelMinimumContrast = 4.5f
+
+@Immutable
+internal data class GlassTabPalette(
+    val readingSurface: Color,
+    val selectionInk: Color,
+    val selectedForeground: Color,
+    val unselectedForeground: Color,
+)
+
+@Composable
+internal fun glassTabPalette(): GlassTabPalette {
+    val surface = MaterialTheme.ucloneColors.navigationSurface
+    val colors = MaterialTheme.colorScheme
+    return remember(surface, colors) {
+        val isLight = surface.luminance() > 0.5f
+        val extreme = if (isLight) Color.Black else Color.White
+        val readingSurface = surface.copy(alpha = TabReadingAlpha)
+        val selectionInk = extreme.copy(alpha = TabSelectionAlpha)
+        // Bound the reading area against black/white scenery even while the lifted lens passes
+        // over it. Keep the accent where readable; otherwise darken/lighten it toward neutral.
+        val worstBacking = selectionInk.compositeOver(
+            extreme.copy(alpha = LiftedBackdropAlpha).compositeOver(readingSurface.compositeOver(extreme)),
+        )
+        GlassTabPalette(
+            readingSurface = readingSurface,
+            selectionInk = selectionInk,
+            selectedForeground = readableTabColor(colors.primary, colors.onSurface, worstBacking),
+            unselectedForeground = readableTabColor(colors.onSurfaceVariant, colors.onSurface, worstBacking),
+        )
+    }
+}
+
+private fun readableTabColor(preferred: Color, neutral: Color, background: Color): Color {
+    val backgroundLuminance = background.luminance()
+    fun contrast(color: Color): Float {
+        val luminance = color.luminance()
+        return (maxOf(luminance, backgroundLuminance) + 0.05f) / (minOf(luminance, backgroundLuminance) + 0.05f)
+    }
+    if (contrast(preferred) >= TabLabelMinimumContrast) return preferred
+    if (contrast(neutral) < TabLabelMinimumContrast) {
+        return if (contrast(Color.Black) >= contrast(Color.White)) Color.Black else Color.White
+    }
+    var low = 0f
+    var high = 1f
+    repeat(8) {
+        val middle = (low + high) / 2f
+        if (contrast(lerp(preferred, neutral, middle)) >= TabLabelMinimumContrast) high = middle else low = middle
+    }
+    return lerp(preferred, neutral, high)
+}
+
+/** A flat neutral selection at rest; pressure reveals and deforms a second native lens. */
+@Composable
+internal fun LiquidSelectionLens(
+    ink: Color,
+    lift: () -> Float,
+    deform: GraphicsLayerScope.() -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val backdrop = LocalGlassBackdrop.current
+    val material = if (backdrop != null) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { GlassCapsuleShape },
+            effects = {
+                val progress = lift()
+                if (progress > 0f && !size.isEmpty()) {
+                    lens(10.dp.toPx() * progress, 14.dp.toPx() * progress, chromaticAberration = true)
+                    // Limit a second sample of the scene so the reading layer stays neutral.
+                    opacity(LiftedBackdropAlpha * progress)
+                }
+            },
+            highlight = { lift().takeIf { it > 0f }?.let { Highlight.Default.copy(alpha = 0.45f * it) } },
+            shadow = { lift().takeIf { it > 0f }?.let { Shadow(radius = 8.dp, alpha = 0.35f * it) } },
+            layerBlock = deform,
+            onDrawBackdrop = { drawSample -> if (lift() > 0f) drawSample() },
+            onDrawSurface = { drawRect(ink) },
+        )
+    } else {
+        Modifier.graphicsLayer(deform).background(ink, GlassCapsuleShape)
+    }
+    Box(modifier.then(material))
 }
 
 @Composable
@@ -243,19 +338,18 @@ private fun GlassRole.shape(): Shape = when (this) {
     GlassRole.Navigation,
     GlassRole.SelectionLens,
     GlassRole.BottomNavigation,
-    GlassRole.BottomSelectionLens,
-    -> CircleShape
+    -> GlassCapsuleShape
 
-    GlassRole.ToolbarControl -> RoundedCornerShape(UCloneRadius.card)
-    GlassRole.PrimaryAction -> RoundedCornerShape(UCloneRadius.card)
+    GlassRole.ToolbarControl, GlassRole.PrimaryAction -> RoundedRectangle(UCloneRadius.card)
 }
 
 private fun GlassRole.spec(): GlassSpec = when (this) {
     GlassRole.Navigation -> GlassSpec(
-        blurDp = 16f,
-        refractionHeightDp = 18f,
-        refractionAmountDp = 16f,
-        surfaceAlpha = 0.18f,
+        blurDp = 2f,
+        refractionHeightDp = 16f,
+        refractionAmountDp = 32f,
+        // The top bar embeds controls directly, without the tab bar's reading layer.
+        surfaceAlpha = 0.72f,
         useVibrancy = true,
     )
 
@@ -268,19 +362,11 @@ private fun GlassRole.spec(): GlassSpec = when (this) {
     )
 
     GlassRole.BottomNavigation -> GlassSpec(
-        blurDp = 20f,
-        refractionHeightDp = 12f,
-        refractionAmountDp = 8f,
+        blurDp = 2f,
+        refractionHeightDp = 24f,
+        refractionAmountDp = 24f,
         surfaceAlpha = 0.30f,
-        useVibrancy = false,
-    )
-
-    GlassRole.BottomSelectionLens -> GlassSpec(
-        blurDp = 12f,
-        refractionHeightDp = 10f,
-        refractionAmountDp = 7f,
-        surfaceAlpha = 0.14f,
-        useVibrancy = false,
+        useVibrancy = true,
     )
 
     GlassRole.ToolbarControl -> GlassSpec(
@@ -322,7 +408,7 @@ private fun LiquidGlassPreview() {
                                 .background(
                                     if (index == 1) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.ucloneColors.groupedSurface,
-                                    RoundedCornerShape(12.dp),
+                                    RoundedRectangle(12.dp),
                                 ),
                         ) {}
                     }

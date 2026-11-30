@@ -1,14 +1,12 @@
 package com.uclone.restore.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -16,20 +14,27 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -39,6 +44,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -48,6 +54,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.uclone.restore.model.BackupEntry
@@ -64,6 +71,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class UiComponentContractTest {
@@ -160,7 +168,7 @@ class UiComponentContractTest {
         composeRule.setContent {
             UCloneTheme {
                 var destination by remember { mutableStateOf(Destination.HOME) }
-                Box(Modifier.width(390.dp).height(100.dp)) {
+                Box(Modifier.width(390.dp).height(128.dp)) {
                     FloatingTabBar(
                         destination = destination,
                         onSelect = { destination = it },
@@ -169,10 +177,12 @@ class UiComponentContractTest {
             }
         }
 
-        composeRule.onNodeWithTag("uclone_bottom_navigation").assertHeightIsEqualTo(60.dp)
+        composeRule.onNodeWithTag("uclone_bottom_navigation").assertHeightIsEqualTo(64.dp)
+        composeRule.onNodeWithTag("uclone_bottom_navigation_lens").assertHeightIsEqualTo(56.dp)
         topLevelDestinations.forEach { destination ->
             composeRule.onNodeWithTag("uclone_nav_${destination.name}")
                 .assertHasClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
                 .assertHeightIsAtLeast(48.dp)
         }
         composeRule.onNodeWithTag("uclone_nav_HOME").assertIsSelected()
@@ -191,7 +201,7 @@ class UiComponentContractTest {
                         fontScale = 2f,
                     ),
                 ) {
-                    Box(Modifier.width(390.dp).height(100.dp)) {
+                    Box(Modifier.width(390.dp).height(128.dp)) {
                         FloatingTabBar(
                             destination = Destination.HOME,
                             onSelect = {},
@@ -202,7 +212,7 @@ class UiComponentContractTest {
         }
 
         val bar = composeRule.onNodeWithTag("uclone_bottom_navigation")
-            .assertHeightIsEqualTo(60.dp)
+            .assertHeightIsEqualTo(64.dp)
             .fetchSemanticsNode()
             .boundsInRoot
         topLevelDestinations.forEach { destination ->
@@ -210,7 +220,7 @@ class UiComponentContractTest {
                 .onNodeWithText(destination.label, useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
-            assertTrue("${destination.label} must remain inside the 60dp bar", label.top >= bar.top && label.bottom <= bar.bottom)
+            assertTrue("${destination.label} must remain inside the 64dp bar", label.top >= bar.top && label.bottom <= bar.bottom)
             composeRule.onNodeWithTag("uclone_nav_${destination.name}")
                 .assertHasClickAction()
                 .assertHeightIsAtLeast(48.dp)
@@ -218,73 +228,90 @@ class UiComponentContractTest {
     }
 
     @Test
+    fun bottomNavigationDragMovesBeforeReleaseAndSnapsToTheNearestTab() {
+        val selections = mutableListOf<Destination>()
+        showSelectableTabBar(LayoutDirection.Ltr) { selections += it }
+        val bar = composeRule.onNodeWithTag("uclone_bottom_navigation")
+        val lens = composeRule.onNodeWithTag("uclone_bottom_navigation_lens")
+        val bounds = bar.fetchSemanticsNode().boundsInRoot
+        val home = tabBounds(Destination.HOME).center.x
+        val data = tabBounds(Destination.DATA).center.x
+        val history = tabBounds(Destination.HISTORY).center.x
+        // Release between two items, close to History but not at its centre.
+        val releaseX = data + 0.68f * (history - data)
+
+        bar.performTouchInput {
+            down(Offset(home - bounds.left, centerY))
+            moveTo(Offset(releaseX - bounds.left, centerY))
+        }
+        assertTrue(abs(lens.fetchSemanticsNode().boundsInRoot.center.x - releaseX) < 3f)
+        composeRule.onNodeWithTag("uclone_nav_HOME").assertIsSelected()
+        composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
+
+        bar.performTouchInput { up() }
+        composeRule.onNodeWithTag("uclone_nav_HISTORY").assertIsSelected()
+        lens.assertHeightIsEqualTo(56.dp)
+        assertTrue(abs(lens.fetchSemanticsNode().boundsInRoot.center.x - history) < 3f)
+        composeRule.runOnIdle { assertEquals(listOf(Destination.HISTORY), selections) }
+
+        // A batched drag that stays within the selected slot must still re-centre the lens.
+        bar.performTouchInput {
+            down(Offset(history - bounds.left, centerY))
+            moveTo(Offset(history - bounds.left + 0.38f * (history - data), centerY))
+            up()
+        }
+        assertTrue(abs(lens.fetchSemanticsNode().boundsInRoot.center.x - history) < 3f)
+        composeRule.runOnIdle { assertEquals(listOf(Destination.HISTORY), selections) }
+    }
+
+    @Test
+    fun cancellingRightToLeftDragRestoresSelectionAndKeepsPhysicalTapsWorking() {
+        val selections = mutableListOf<Destination>()
+        showSelectableTabBar(LayoutDirection.Rtl) { selections += it }
+        val bar = composeRule.onNodeWithTag("uclone_bottom_navigation")
+        val lens = composeRule.onNodeWithTag("uclone_bottom_navigation_lens")
+        val bounds = bar.fetchSemanticsNode().boundsInRoot
+        val home = tabBounds(Destination.HOME).center.x
+        val settings = tabBounds(Destination.SETTINGS).center.x
+        assertTrue(home > settings)
+
+        bar.performTouchInput {
+            down(Offset(home - bounds.left, centerY))
+            moveTo(Offset(settings - bounds.left, centerY))
+        }
+        assertTrue(abs(lens.fetchSemanticsNode().boundsInRoot.center.x - settings) < 3f)
+        bar.performTouchInput { cancel() }
+        composeRule.onNodeWithTag("uclone_nav_HOME").assertIsSelected()
+        assertTrue(abs(lens.fetchSemanticsNode().boundsInRoot.center.x - home) < 3f)
+        composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
+
+        composeRule.onNodeWithTag("uclone_nav_SETTINGS").performTouchInput { click() }
+        composeRule.onNodeWithTag("uclone_nav_SETTINGS").assertIsSelected()
+        composeRule.runOnIdle { assertEquals(listOf(Destination.SETTINGS), selections) }
+    }
+
+    @Test
     fun opticalNavigationRendersAsSiblingOfCapturedContent() {
         val invertBackdrop = mutableStateOf(false)
         composeRule.setContent {
-            UCloneTheme {
-                GlassBackdropHost(
-                    modifier = Modifier.fillMaxSize(),
-                    background = {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFFF2F2F7))
-                                .padding(16.dp),
-                        ) {
-                            repeat(20) { index ->
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp)
-                                        .background(
-                                            if ((index + if (invertBackdrop.value) 1 else 0) % 2 == 0) {
-                                                Color.White
-                                            } else {
-                                                Color(0xFFB9DCFF)
-                                            },
-                                        ),
-                                )
-                            }
-                        }
-                    },
-                    overlay = {
-                        FloatingTabBar(
-                            destination = Destination.HOME,
-                            onSelect = {},
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                        )
-                    },
-                )
-            }
+            BottomNavigationBackdropFixture(invertBackdrop.value, UCloneAppearance(mode = UCloneThemeMode.LIGHT))
         }
 
-        composeRule.onNodeWithTag("uclone_bottom_navigation").assertHeightIsEqualTo(60.dp)
-        composeRule.waitForIdle()
-        val barNode = composeRule.onNodeWithTag("uclone_bottom_navigation").fetchSemanticsNode()
-        val barPosition = barNode.positionOnScreen
-        val barSize = barNode.size
+        val bar = composeRule.onNodeWithTag("uclone_bottom_navigation")
+            .assertHeightIsEqualTo(64.dp)
+            .fetchSemanticsNode()
+        val samplePoints = navigationSamplePoints(bar)
         val before = takeDeviceScreenshot()
         composeRule.runOnIdle { invertBackdrop.value = true }
         composeRule.waitForIdle()
         val after = takeDeviceScreenshot()
-        val itemWidth = barSize.width.toFloat() / topLevelDestinations.size
-        val samplePoints = buildList {
-            repeat(topLevelDestinations.lastIndex) { index ->
-                val x = (barPosition.x + itemWidth * (index + 1)).roundToInt()
-                add(x to (barPosition.y + barSize.height * 0.2f).roundToInt())
-                add(x to (barPosition.y + barSize.height * 0.5f).roundToInt())
-                add(x to (barPosition.y + barSize.height * 0.8f).roundToInt())
-            }
-        }
-        val changedGlassSamples = samplePoints.count { (x, y) ->
-            val safeX = x.coerceIn(0, before.width - 1)
-            val safeY = y.coerceIn(0, before.height - 1)
-            before.getPixel(safeX, safeY) != after.getPixel(safeX, safeY)
-        }
+        val changedGlassSamples = samplePoints.count { (x, y) -> before.pixelAt(x, y) != after.pixelAt(x, y) }
         assertTrue(
             "glass pixels must respond to the captured background",
             changedGlassSamples >= samplePoints.size / 2,
         )
+        val barPosition = bar.positionOnScreen
+        val barSize = bar.size
         assertTrue(
             "glass surface must render sampled background detail",
             distinctSampledColorCount(
@@ -294,6 +321,49 @@ class UiComponentContractTest {
                 right = (barPosition.x + barSize.width).roundToInt(),
                 bottom = (barPosition.y + barSize.height).roundToInt(),
             ) > 8,
+        )
+        val rimY = (barPosition.y + barSize.height * 0.08f).roundToInt()
+        val rimStart = (barPosition.x + barSize.width * 0.25f).roundToInt()
+        val rimEnd = (barPosition.x + barSize.width * 0.75f).roundToInt()
+        assertTrue(
+            "a two-colour backdrop must be optically filtered in the rim, not just seen through a tint",
+            (rimStart until rimEnd).map { x -> after.pixelAt(x, rimY) }.toSet().size > 2,
+        )
+    }
+
+    @Test
+    fun reducingTransparencyStopsBackgroundSamplingWithoutChangingNavigationGeometry() {
+        val invertBackdrop = mutableStateOf(false)
+        val reduceTransparency = mutableStateOf(false)
+        composeRule.setContent {
+            BottomNavigationBackdropFixture(
+                invertBackdrop.value,
+                UCloneAppearance(UCloneThemeMode.DARK, reduceTransparency = reduceTransparency.value),
+            )
+        }
+
+        val bar = composeRule.onNodeWithTag("uclone_bottom_navigation").assertHeightIsEqualTo(64.dp)
+        val lens = composeRule.onNodeWithTag("uclone_bottom_navigation_lens").assertHeightIsEqualTo(56.dp)
+        val glassBarBounds = bar.fetchSemanticsNode().boundsInRoot
+        val glassLensBounds = lens.fetchSemanticsNode().boundsInRoot
+        composeRule.runOnIdle { reduceTransparency.value = true }
+        val solidBar = bar.fetchSemanticsNode()
+        assertEquals(glassBarBounds, solidBar.boundsInRoot)
+        assertEquals(glassLensBounds, lens.fetchSemanticsNode().boundsInRoot)
+        composeRule.onNodeWithTag("uclone_nav_HOME").assertIsSelected()
+        composeRule.onNodeWithTag("uclone_nav_DATA").assertHasClickAction()
+        val before = takeDeviceScreenshot()
+        composeRule.runOnIdle { invertBackdrop.value = true }
+        composeRule.waitForIdle()
+        val after = takeDeviceScreenshot()
+        val samplePoints = navigationSamplePoints(solidBar)
+        // Inside the rectangular bounds but outside the rounded cap.
+        val cornerX = (solidBar.positionOnScreen.x + solidBar.size.width * 0.01f).roundToInt()
+        val cornerY = (solidBar.positionOnScreen.y + solidBar.size.height * 0.05f).roundToInt()
+        assertTrue("the page remains visible outside the capsule", before.pixelAt(cornerX, cornerY) != after.pixelAt(cornerX, cornerY))
+        assertTrue(
+            "every sample inside the solid bar must be independent of the backdrop",
+            samplePoints.all { (x, y) -> before.pixelAt(x, y) == after.pixelAt(x, y) },
         )
     }
 
@@ -437,6 +507,80 @@ class UiComponentContractTest {
         composeRule.onNodeWithText("容量 4.0 MB · 扫描时间", substring = true).assertExists()
         composeRule.onNodeWithText("规范路径：/data/adb/uclone").assertExists()
     }
+
+    private fun showSelectableTabBar(layoutDirection: LayoutDirection, onSelection: (Destination) -> Unit) {
+        composeRule.setContent {
+            UCloneTheme {
+                var destination by remember { mutableStateOf(Destination.HOME) }
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                    Box(Modifier.width(390.dp).height(128.dp)) {
+                        FloatingTabBar(
+                            destination = destination,
+                            onSelect = {
+                                destination = it
+                                onSelection(it)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun tabBounds(destination: Destination): Rect =
+        composeRule.onNodeWithTag("uclone_nav_${destination.name}").fetchSemanticsNode().boundsInRoot
+
+    @Composable
+    private fun BottomNavigationBackdropFixture(invertBackdrop: Boolean, appearance: UCloneAppearance) {
+        UCloneTheme(appearance = appearance) {
+            GlassBackdropHost(
+                modifier = Modifier.fillMaxSize(),
+                background = {
+                    Box(Modifier.fillMaxSize().drawBehind {
+                        // A hard, two-colour pattern filling the page makes an unfiltered tint
+                        // distinguishable from a real blur/refraction and covers any window height.
+                        val stripeWidth = 14.dp.roundToPx().coerceAtLeast(1)
+                        var x = 0
+                        var isLight = !invertBackdrop
+                        while (x < size.width) {
+                            drawRect(
+                                color = if (isLight) Color.White else Color.Black,
+                                topLeft = Offset(x.toFloat(), 0f),
+                                size = Size(stripeWidth.toFloat(), size.height),
+                            )
+                            x += stripeWidth
+                            isLight = !isLight
+                        }
+                    })
+                },
+                overlay = {
+                    FloatingTabBar(
+                        destination = Destination.HOME,
+                        onSelect = {},
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                },
+            )
+        }
+    }
+
+    private fun navigationSamplePoints(bar: SemanticsNode): List<Pair<Int, Int>> {
+        val position = bar.positionOnScreen
+        val size = bar.size
+        val itemWidth = size.width.toFloat() / topLevelDestinations.size
+        return buildList {
+            repeat(topLevelDestinations.lastIndex) { index ->
+                val x = (position.x + itemWidth * (index + 1)).roundToInt()
+                // First and last samples lie inside the rim but outside the reading layer.
+                for (fraction in listOf(0.08f, 0.5f, 0.92f)) {
+                    add(x to (position.y + size.height * fraction).roundToInt())
+                }
+            }
+        }
+    }
+
+    private fun Bitmap.pixelAt(x: Int, y: Int): Int =
+        getPixel(x.coerceIn(0, width - 1), y.coerceIn(0, height - 1))
 
     private fun assertResponsiveRowsStack(fontScale: Float) {
         composeRule.setContent {
