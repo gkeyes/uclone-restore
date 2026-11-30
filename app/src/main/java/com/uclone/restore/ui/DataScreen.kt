@@ -42,6 +42,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uclone.restore.util.Formatters
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val BackupListTime = DateTimeFormatter.ofPattern("MM/dd HH:mm", Locale.ROOT)
+
+private fun formatBackupListTime(millis: Long): String =
+    BackupListTime.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -156,6 +165,8 @@ internal fun BackupBrowseRow(entry: BackupBrowserEntry, appName: String, first: 
         BackupBrowseCategory.CLONE -> Icons.Outlined.ContentCopy
         else -> Icons.Outlined.Inventory2
     }
+    val stacked = useStackedLayoutForLargeText()
+    val size = entry.sizeKb?.let(Formatters::kilobytes)
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().testTag("backup_row_${entry.key}"),
@@ -174,12 +185,12 @@ internal fun BackupBrowseRow(entry: BackupBrowserEntry, appName: String, first: 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(entry.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val source = entry.indexed?.sourceUserId?.let { "user$it" } ?: "未标记"
-                    Text("$appName · 来源 $source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val metadata = listOfNotNull(
-                        entry.createdAt?.let { Formatters.time(it) },
-                        entry.sizeKb?.let { Formatters.kilobytes(it) },
-                    ).ifEmpty { listOf("时间与大小未记录") }
+                    val time = entry.createdAt?.let(::formatBackupListTime)
+                    val metadata = listOfNotNull("$appName · 来源 $source", time, size.takeIf { stacked })
                     Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!stacked && size != null) {
+                    Text(size, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
