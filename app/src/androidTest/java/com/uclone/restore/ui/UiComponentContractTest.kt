@@ -1,12 +1,14 @@
 package com.uclone.restore.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -301,10 +303,9 @@ class UiComponentContractTest {
             .assertHeightIsEqualTo(64.dp)
             .fetchSemanticsNode()
         val samplePoints = navigationSamplePoints(bar)
-        val before = takeDeviceScreenshot()
+        val before = takeBackdropFrame(inverted = false, solid = false)
         composeRule.runOnIdle { invertBackdrop.value = true }
-        composeRule.waitForIdle()
-        val after = takeDeviceScreenshot()
+        val after = takeBackdropFrame(inverted = true, solid = false)
         val changedGlassSamples = samplePoints.count { (x, y) -> before.pixelAt(x, y) != after.pixelAt(x, y) }
         assertTrue(
             "glass pixels must respond to the captured background",
@@ -352,19 +353,20 @@ class UiComponentContractTest {
         assertEquals(glassLensBounds, lens.fetchSemanticsNode().boundsInRoot)
         composeRule.onNodeWithTag("uclone_nav_HOME").assertIsSelected()
         composeRule.onNodeWithTag("uclone_nav_DATA").assertHasClickAction()
-        val before = takeDeviceScreenshot()
+        val before = takeBackdropFrame(inverted = false, solid = true)
         composeRule.runOnIdle { invertBackdrop.value = true }
-        composeRule.waitForIdle()
-        val after = takeDeviceScreenshot()
+        val after = takeBackdropFrame(inverted = true, solid = true)
         val samplePoints = navigationSamplePoints(solidBar)
         // Inside the rectangular bounds but outside the rounded cap.
         val cornerX = (solidBar.positionOnScreen.x + solidBar.size.width * 0.01f).roundToInt()
         val cornerY = (solidBar.positionOnScreen.y + solidBar.size.height * 0.05f).roundToInt()
         assertTrue("the page remains visible outside the capsule", before.pixelAt(cornerX, cornerY) != after.pixelAt(cornerX, cornerY))
-        assertTrue(
-            "every sample inside the solid bar must be independent of the backdrop",
-            samplePoints.all { (x, y) -> before.pixelAt(x, y) == after.pixelAt(x, y) },
-        )
+        val changedSamples = samplePoints.mapNotNull { (x, y) ->
+            val old = before.pixelAt(x, y)
+            val new = after.pixelAt(x, y)
+            if (old == new) null else "($x,$y): ${old.toUInt().toString(16)} → ${new.toUInt().toString(16)}"
+        }
+        assertTrue("solid bar samples must not depend on the backdrop: $changedSamples", changedSamples.isEmpty())
     }
 
     @Test
@@ -559,9 +561,43 @@ class UiComponentContractTest {
                         onSelect = {},
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
+                    // A visible frame marker distinguishes both material states and both page
+                    // states. It is outside the navigation and is not part of its samples.
+                    Box(
+                        Modifier.align(Alignment.Center).size(16.dp)
+                            .background(backdropFrameColor(invertBackdrop, appearance.reduceTransparency))
+                            .testTag("backdrop_frame_marker"),
+                    )
                 },
             )
         }
+    }
+
+    private fun backdropFrameColor(inverted: Boolean, solid: Boolean): Color = when {
+        solid && inverted -> Color.Cyan
+        solid -> Color.Blue
+        inverted -> Color.Green
+        else -> Color.Red
+    }
+
+    private fun takeBackdropFrame(inverted: Boolean, solid: Boolean): Bitmap {
+        val marker = composeRule.onNodeWithTag("backdrop_frame_marker").fetchSemanticsNode()
+        val x = (marker.positionOnScreen.x + marker.size.width * 0.5f).roundToInt()
+        val y = (marker.positionOnScreen.y + marker.size.height * 0.5f).roundToInt()
+        val expected = backdropFrameColor(inverted, solid).toArgb()
+        var matchingFrame: Bitmap? = null
+        // Compose test idle does not wait for SurfaceFlinger to present the new pixels.
+        // Sync the capture to an independent marker, never to the glass pixels under test.
+        composeRule.waitUntil(conditionDescription = "backdrop frame (inverted=$inverted, solid=$solid)", timeoutMillis = 8_000) {
+            val frame = takeDeviceScreenshot()
+            if (frame.pixelAt(x, y) == expected) {
+                matchingFrame = frame
+            } else {
+                frame.recycle()
+            }
+            matchingFrame != null
+        }
+        return checkNotNull(matchingFrame)
     }
 
     private fun navigationSamplePoints(bar: SemanticsNode): List<Pair<Int, Int>> {
