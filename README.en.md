@@ -2,11 +2,11 @@
 
 Android root tool for moving app data between the Xiaomi/HyperOS main user and clone user.
 
-Current release line: `0.2.0`
+This branch is the main-app `0.4.1` UI preview, based on `0.4`. It adds Toolbox-inspired native glass navigation, an explicit sync/restore review, and independent appearance choices. See [DESIGN.md](DESIGN.md). It is `CODE_READY_DEVICE_UNVERIFIED`; the stable `v0.2.0` release is unchanged.
 
-- Main app: `0.2.0`
-- Launcher module: `0.2.0`
-- Tested target: rooted Xiaomi/HyperOS multi-user environment, usually `user0` + `user10`
+- Main app: `0.4.1` (version code 30)
+- Launcher module and CrossUser Probe: unchanged at `0.4.0`
+- Target: rooted Xiaomi/HyperOS multi-user environment, usually `user0` + `user10`
 
 ## What It Does
 

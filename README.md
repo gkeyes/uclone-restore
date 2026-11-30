@@ -1,4 +1,4 @@
-# UClone Restore 0.4.0 / 分身登录态恢复器
+# UClone Restore 0.4.1 / 分身登录态恢复器
 
 UClone Restore 是一个面向 Android Root / HyperOS 多用户环境的本地数据恢复工具。它的核心目标是：在主系统 `user0` 中运行，通过 root 读取或写入分身系统 `user10` 的 App 数据，让同一台设备上的主系统和分身系统可以按需切换、恢复、推送 App 状态。
 
@@ -6,12 +6,14 @@ English documentation: [README.en.md](README.en.md)
 
 ## 当前版本
 
-- 主 App：`0.4.0`（`versionCode 29`）
+- 主 App：`0.4.1`（`versionCode 30`），基于 `0.4` 分支的界面预览
 - 桌面长按模块：`0.4.0`（`versionCode 11`）
 - CrossUser Probe：`0.4.0`（`versionCode 2`）
 - 主要测试环境：小米 / HyperOS，多用户为 `user0` + `user10`，Root 为 KernelSU / KernelSU Next 一类方案
 
-0.4.0 界面按统一设计系统 v2 重做（底部确认面板、可收合大标题、弹簧动效与触感反馈、完整深色模式），Release 构建启用 R8 精简（主 App 约 4 MB）。同时包含默认关闭的 CrossUser Runtime 预览：user0 Host-owned 公共 VirtualDisplay + 窄化 RootService Bridge，只允许显示和操作测试包 `com.gkeyes.uclone.crossuserprobe`。真实 App、桌面模块协议、旧备份/恢复语义、system_server Hook 和编码镜像均未接入。设备能力不满足时会显示稳定错误码并停止，不会改用数据复制或切换当前用户冒充成功。
+0.4.1 将主 App 界面更新为 Toolbox 风格：实色分组、原生折射底栏和可拖动选中透镜、浮动确认面板、亮暗主题及降低透明度。还原确认写清两侧覆盖，历史区别主系统回滚与分身同步保留。保留 Root 执行、快捷协议、工作区格式及最低 Android 版本；详见 [设计说明](DESIGN.md)。这版为 `CODE_READY_DEVICE_UNVERIFIED`，CI 构建不等于 HyperOS 真机验收。Release 继续启用 R8。
+
+0.4 仍包含默认关闭的 CrossUser Runtime 预览：user0 Host-owned 公共 VirtualDisplay + 窄化 RootService Bridge，只允许显示和操作测试包 `com.gkeyes.uclone.crossuserprobe`。真实 App、桌面模块协议、旧备份/恢复语义、system_server Hook 和编码镜像均未接入。设备能力不满足时会显示稳定错误码并停止，不会改用数据复制或切换当前用户冒充成功。
 
 ## 它能做什么
 
@@ -54,16 +56,16 @@ English documentation: [README.en.md](README.en.md)
 
 ## 安装
 
-0.4.0 的 GitHub Actions 提供三个固定签名 APK：
+[Android CI](https://github.com/gkeyes/uclone-restore/actions/workflows/android-ci.yml) 提供与提交对应的固定签名 APK：
 
-- `uclone-restore-0.4.0-<commit>-release.apk`：主 App。
+- `uclone-restore-0.4.1-<commit>-release.apk`：主 App 界面预览。
 - `uclone-launcher-module-0.4.0-<commit>-release.apk`：桌面长按 LSPosed 模块。
 - `uclone-crossuser-probe-0.4.0-<commit>-release.apk`：隔离测试 App。
 
 安装命令示例：
 
 ```bash
-adb install -r uclone-restore-0.4.0-<commit>-release.apk
+adb install -r uclone-restore-0.4.1-<commit>-release.apk
 adb install -r uclone-launcher-module-0.4.0-<commit>-release.apk
 ```
 
@@ -342,10 +344,7 @@ App 页用于选择目标应用：
 
 ## 发布和构建
 
-GitHub Actions 会在每次 push 到 `main` 后构建：
-
-- 主 App release APK。
-- 桌面模块 release APK。
+GitHub Actions 在 `main`、`0.3`、`0.4` 推送或相应 PR 时构建。独立重构分支可手动运行 `Android CI`；构建包含主 App、桌面模块和 CrossUser Probe。
 
 Release 签名使用仓库 secrets：
 
@@ -354,7 +353,7 @@ Release 签名使用仓库 secrets：
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-本地调试构建示例：
+本地使用 JDK 21、Gradle `9.9.2`、Android SDK `platforms;android-37.1` 与 `build-tools;37.0.0`；运行时仍是 `minSdk 29` / `targetSdk 36`。调试构建示例：
 
 ```bash
 gradle --no-daemon :app:assembleDebug
