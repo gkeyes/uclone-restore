@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PendingActions
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
@@ -54,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -371,13 +369,20 @@ private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel, onOp
                 ))).padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
             ) {
                 val stack = useStackedLayoutForLargeText() || maxWidth < 248.dp
+                val artworkWidth = ((maxWidth + 24.dp) * 0.45f).coerceAtMost(230.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        if (!stack) {
+                            HomeEnvironmentArtwork(
+                                Modifier.align(Alignment.CenterEnd).size(artworkWidth, 112.dp)
+                                    .testTag("home_environment_artwork"),
+                            )
+                        }
+                        // The SVG has empty space on its left. Text is painted above it and can use that space.
+                        Column(
+                            Modifier.align(Alignment.CenterStart).fillMaxWidth(if (stack) 1f else 0.66f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             HomeStatusPill(when {
                                 env == null -> "未检测"
                                 ready -> "检查通过"
@@ -387,15 +392,6 @@ private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel, onOp
                             Text("$rootFact，$workspaceFact。", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (!stack) {
-                            // A local decorative mark, not a status control or a sampled surface.
-                            Box(Modifier.size(76.dp, 60.dp)) {
-                                HomeIconTile(Icons.Outlined.ContentCopy, StatusTone.NEUTRAL,
-                                    Modifier.align(Alignment.TopEnd).rotate(12f).padding(3.dp))
-                                HomeIconTile(Icons.Default.PhoneAndroid, StatusTone.INFO,
-                                    Modifier.align(Alignment.BottomStart).rotate(-13f).padding(4.dp))
-                            }
-                        }
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -404,18 +400,30 @@ private fun SystemHealthSection(state: UiState, viewModel: UCloneViewModel, onOp
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(0.5.dp, rim),
                     ) {
-                        val cloneTone = if (cloneState is User10CeState.RunningUnlocked) StatusTone.SUCCESS else badgeTone
+                        val cloneTone = when {
+                            ready -> StatusTone.SUCCESS
+                            env == null -> StatusTone.NEUTRAL
+                            else -> StatusTone.WARNING
+                        }
+                        val mainCell: @Composable (Modifier) -> Unit = { cellModifier ->
+                            HealthUserCell("主系统", mainUserId, mainSummary, HomeEnvironmentGlyphs.Main,
+                                StatusTone.INFO, "home_main_user_icon", cellModifier)
+                        }
+                        val cloneCell: @Composable (Modifier) -> Unit = { cellModifier ->
+                            HealthUserCell("分身系统", cloneUserId, cloneStatus, HomeEnvironmentGlyphs.Clone,
+                                cloneTone, "home_clone_user_icon", cellModifier)
+                        }
                         if (stack) {
                             Column {
-                                HealthUserCell("主系统", mainUserId, mainSummary, Icons.Default.PhoneAndroid, StatusTone.INFO)
+                                mainCell(Modifier.fillMaxWidth())
                                 HorizontalDivider(thickness = 0.5.dp, color = rim)
-                                HealthUserCell("分身系统", cloneUserId, cloneStatus, Icons.Outlined.ContentCopy, cloneTone)
+                                cloneCell(Modifier.fillMaxWidth())
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                HealthUserCell("主系统", mainUserId, mainSummary, Icons.Default.PhoneAndroid, StatusTone.INFO, Modifier.weight(1f))
+                                mainCell(Modifier.weight(1f))
                                 Spacer(Modifier.width(1.dp).height(24.dp).background(rim))
-                                HealthUserCell("分身系统", cloneUserId, cloneStatus, Icons.Outlined.ContentCopy, cloneTone, Modifier.weight(1f))
+                                cloneCell(Modifier.weight(1f))
                             }
                         }
                     }
@@ -449,14 +457,25 @@ private fun HealthUserCell(
     status: String,
     icon: ImageVector,
     tone: StatusTone,
+    iconTag: String,
     modifier: Modifier = Modifier,
 ) {
+    val tile = MaterialTheme.ucloneColors.tone(tone)
     Row(
         modifier.heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeIconTile(icon, tone)
+        Surface(
+            modifier = Modifier.size(30.dp).testTag(iconTag),
+            shape = RoundedCornerShape(UCloneRadius.small),
+            color = tile.container,
+            contentColor = tile.content,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text("user$id · $status", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

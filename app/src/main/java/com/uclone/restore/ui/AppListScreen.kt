@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -240,12 +241,20 @@ private fun AppFilterChips(selectedFilters: Set<AppListFilter>, onChange: (Set<A
         verticalArrangement = Arrangement.spacedBy(UCloneSpacing.xxs),
     ) {
         AppListFilter.entries.forEach { filter ->
+            val selected = filter in selectedFilters
             FilterChip(
-                selected = filter in selectedFilters,
+                selected = selected,
                 onClick = { onChange(selectedFilters.toggle(filter)) },
                 label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
                 modifier = Modifier.heightIn(min = UCloneSpacing.touchTarget).testTag("app_catalog_filter_${filter.name}"),
-                shape = CircleShape,
+                shape = RoundedCornerShape(12.dp),
+                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.ucloneColors.elevatedSurface,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.ucloneColors.groupedSurface,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
             )
         }
     }
